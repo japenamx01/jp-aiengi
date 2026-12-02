@@ -1,4 +1,10 @@
-"""POST /embeddings/ingest with the embedder replaced by a fake (no tokens)."""
+"""Contract tests of /embeddings/ingest and /search that need NO database.
+
+NOTA: aquí solo se prueba lo que ocurre ANTES de tocar Postgres: validación
+(422) y embedder ausente (500). La sesión de BD se sustituye por un objeto que
+revienta si alguien la usa: así el test demuestra que esos caminos no llegan a
+la BD. El comportamiento con BD real está en tests/db/.
+"""
 
 from __future__ import annotations
 
@@ -7,81 +13,101 @@ import copy
 import pytest
 from fastapi.testclient import TestClient
 
+from app.db.database import get_db_session
 from app.dependencies import get_embedder
 from app.embedding_pipeline.embedder import OpenAIEmbedder
 from app.main import app
 from tests.embedding_pipeline.fakes import FakeOpenAI, load_sample
 
 
+class _ExplodingSession:
+    def __getattr__(self, name):
+        raise AssertionError(f"the database must not be touched (session.{name})")
+
+
 @pytest.fixture
-def override_embedder():
-    """Install an embedder (or None) for one test and always clean up."""
-
-    def _install(embedder):
-        # NOTA: dependency_overrides cambia lo que devuelve Depends(get_embedder)
-        # solo durante el test; el router no se entera de que no es OpenAI.
-        app.dependency_overrides[get_embedder] = lambda: embedder
-
-    yield _install
+def client():
+    """TestClient with the DB session replaced and the embedder configurable."""
+    app.dependency_overrides[get_db_session] = lambda: _ExplodingSession()
+    app.dependency_overrides[get_embedder] = lambda: OpenAIEmbedder(FakeOpenAI())
+    yield TestClient(app)
+    app.dependency_overrides.pop(get_db_session, None)
     app.dependency_overrides.pop(get_embedder, None)
 
 
-def test_ingest_sample_returns_vectors_and_stats(override_embedder):
-    fake = FakeOpenAI()
-    override_embedder(OpenAIEmbedder(fake))
-
-    response = TestClient(app).post("/embeddings/ingest", json={"budgets": load_sample()})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["stats"]["total_budgets"] == 15
-    assert body["stats"]["total_chunks"] == len(body["chunks"]) == 52
-    assert body["stats"]["total_tokens"] == sum(c["token_count"] for c in body["chunks"])
-    assert body["stats"]["estimated_cost_usd"] > 0
-    assert body["chunks"][0]["chunk_id"] == "BUD-2024-001::AUTH-001"
-    assert body["chunks"][0]["embedding"]  # cada chunk sale con su vector
-    assert len(fake.embeddings.calls) == 1  # 52 chunks caben en un solo lote
+def ingest_body(budget: dict | None = None) -> dict:
+    budget = budget or load_sample()[0]
+    return {
+        "source_path": f"data/budgets_sample.json#{budget['budget_id']}",
+        "document_type": "historical_budget",
+        "content": budget,
+    }
 
 
 @pytest.mark.parametrize(
     "mutate",
     [
-        lambda b: b["client_metadata"].update(sector="fintech"),  # fuera del Literal
-        lambda b: b.update(components=[]),  # presupuesto sin componentes
-        lambda b: b["components"][0].update(estimated_hours=-5),  # horas negativas
+        lambda b: b["content"]["client_metadata"].update(sector="fintech"),  # fuera del Literal
+        lambda b: b["content"].update(components=[]),  # presupuesto sin componentes
+        lambda b: b["content"]["components"][0].update(estimated_hours=-5),
+        lambda b: b.update(source_path=""),
+        lambda b: b.update(document_type="x" * 51),  # no cabe en VARCHAR(50)
+        lambda b: b.pop("content"),
+        lambda b: b.update(budgets=b.pop("content")),  # contrato viejo de la Sesión 07
     ],
-    ids=["unknown_sector", "no_components", "negative_hours"],
+    ids=[
+        "unknown_sector",
+        "no_components",
+        "negative_hours",
+        "empty_source_path",
+        "document_type_too_long",
+        "missing_content",
+        "session7_contract",
+    ],
 )
-def test_invalid_budget_is_rejected_with_422(override_embedder, mutate):
-    override_embedder(OpenAIEmbedder(FakeOpenAI()))
-    budget = copy.deepcopy(load_sample()[0])
-    mutate(budget)
+def test_invalid_ingest_body_is_422(client, mutate):
+    body = copy.deepcopy(ingest_body())
+    mutate(body)
 
-    response = TestClient(app).post("/embeddings/ingest", json={"budgets": [budget]})
-
-    assert response.status_code == 422
+    assert client.post("/embeddings/ingest", json=body).status_code == 422
 
 
-def test_missing_openai_key_returns_generic_500(override_embedder):
-    override_embedder(None)
+@pytest.mark.parametrize(
+    "body",
+    [{"query": "", "k": 5}, {"query": "api", "k": 0}, {"query": "api", "k": 51}, {"k": 5}],
+    ids=["empty_query", "k_zero", "k_too_big", "missing_query"],
+)
+def test_invalid_search_body_is_422(client, body):
+    assert client.post("/search", json=body).status_code == 422
 
-    response = TestClient(app).post("/embeddings/ingest", json={"budgets": load_sample()[:1]})
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/embeddings/ingest", ingest_body()), ("/search", {"query": "payments", "k": 3})],
+    ids=["ingest", "search"],
+)
+def test_missing_openai_key_returns_generic_500(client, path, body):
+    app.dependency_overrides[get_embedder] = lambda: None
+
+    response = client.post(path, json=body)
 
     assert response.status_code == 500
     assert response.json() == {"detail": "Embedding service is not available."}
 
 
-def test_embedding_api_failure_returns_generic_500(override_embedder):
+def test_search_embedding_failure_is_generic_500(client):
     fake = FakeOpenAI(failures=[RuntimeError("upstream exploded: secret detail")])
-    override_embedder(OpenAIEmbedder(fake))
+    app.dependency_overrides[get_embedder] = lambda: OpenAIEmbedder(fake)
 
-    response = TestClient(app).post("/embeddings/ingest", json={"budgets": load_sample()[:1]})
+    response = client.post("/search", json={"query": "payments", "k": 3})
 
     assert response.status_code == 500
     # NOTA: el detalle interno ("secret detail") va al log, nunca al cliente.
-    assert response.json() == {"detail": "Failed to generate embeddings."}
+    assert response.json() == {"detail": "Failed to embed the query."}
 
 
-def test_endpoint_is_documented_in_openapi():
-    paths = TestClient(app).get("/openapi.json").json()["paths"]
+def test_endpoints_are_documented_in_openapi(client):
+    paths = client.get("/openapi.json").json()["paths"]
     assert "post" in paths["/embeddings/ingest"]
+    assert "409" in paths["/embeddings/ingest"]["post"]["responses"]
+    assert "post" in paths["/search"]

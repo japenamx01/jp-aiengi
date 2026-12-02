@@ -1,4 +1,4 @@
-"""Hand-written cosine similarity of scripts/compare.py."""
+"""Hand-written cosine similarity (scripts/header_effect.py, formerly compare.py)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from scripts.compare import cosine_similarity
+from scripts.header_effect import cosine_similarity
 
 
 def test_identical_vectors_score_one():

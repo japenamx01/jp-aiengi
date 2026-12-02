@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.db.database import get_engine
 from app.embedding_pipeline import router as embeddings
 from app.routers import estimations, sessions
 
@@ -43,6 +44,9 @@ async def lifespan(app: FastAPI):
     log.info("application_started", environment=settings.APP_ENV)
     yield
     log.info("application_shutdown")
+    # NOTA (Session 8): cerrar el pool de conexiones de Postgres al apagar. Si
+    # nunca se usó la BD, el engine no abrió ninguna y esto no hace nada.
+    await get_engine().dispose()
 
 
 app = FastAPI(
@@ -64,8 +68,10 @@ app.add_middleware(
 
 app.include_router(estimations.router)
 app.include_router(sessions.router)
-# Session 7: POST /embeddings/ingest (no /api/v1 prefix, as the exercise specifies).
+# Session 7/8: POST /embeddings/ingest and POST /search (no /api/v1 prefix, as the
+# exercises specify). Both need Postgres (DATABASE_URL) and OPENAI_API_KEY.
 app.include_router(embeddings.router)
+app.include_router(embeddings.search_router)
 
 
 @app.get("/health")

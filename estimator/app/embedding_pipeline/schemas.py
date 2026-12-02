@@ -1,4 +1,4 @@
-"""Pydantic models for the embedding pipeline.
+"""Pydantic models for the embedding pipeline (Sessions 7 and 8).
 
 NOTA: el lado de entrada refleja el JSON normalizado de presupuestos históricos
 (un presupuesto con su lista de componentes). El lado de salida lleva los chunks
@@ -89,27 +89,86 @@ class EmbeddedChunk(Chunk):
     )
 
 
+# --------------------------------------------------------------------------- #
+# Session 8: ingesta persistente y búsqueda
+# --------------------------------------------------------------------------- #
+
+
 class IngestRequest(BaseModel):
-    """Body of ``POST /embeddings/ingest``."""
+    """Body of ``POST /embeddings/ingest``: ONE budget = ONE document.
 
-    budgets: list[Budget] = Field(min_length=1, description="Budgets to chunk and embed.")
-
-
-class IngestStats(BaseModel):
-    """Aggregate counters of one ingest call.
-
-    NOTA: el enunciado pide ``stats`` como dict; un modelo produce el mismo JSON
-    pero queda tipado y documentado en Swagger.
+    NOTA: cambio de contrato respecto a la Sesión 07 (que recibía una lista de
+    presupuestos y devolvía los vectores). Ahora cada llamada persiste un único
+    documento, identificado por ``source_path``: es la clave con la que se
+    detectan duplicados (409) y la que permite saber de dónde salió cada chunk.
     """
 
-    total_budgets: int = Field(ge=0)
-    total_chunks: int = Field(ge=0)
-    total_tokens: int = Field(ge=0)
-    estimated_cost_usd: float = Field(ge=0.0)
+    source_path: str = Field(
+        min_length=1,
+        max_length=500,
+        description="Where the document comes from; used to detect duplicates.",
+        examples=["data/budgets_sample.json#BUD-2024-001"],
+    )
+    document_type: str = Field(
+        min_length=1,
+        max_length=50,  # NOTA: = VARCHAR(50) de la columna; mejor 422 que error de BD
+        description="Kind of document, e.g. 'historical_budget'.",
+        examples=["historical_budget"],
+    )
+    # NOTA: el JSON del presupuesto se sigue validando con el modelo Budget de la
+    # Sesión 07: un sector desconocido o un presupuesto sin componentes es 422.
+    content: Budget = Field(description="The full budget JSON, as the chunker expects it.")
 
 
 class IngestResponse(BaseModel):
-    """Response of ``POST /embeddings/ingest``."""
+    """Identifiers and metrics of one persisted ingest (no vectors in the response)."""
 
-    chunks: list[EmbeddedChunk]
-    stats: IngestStats
+    document_id: int
+    chunks_created: int = Field(ge=0)
+    embedding_dimension: int = Field(ge=0)
+    ingestion_time_ms: int = Field(ge=0)
+
+
+class DuplicateDocumentResponse(BaseModel):
+    """409 body: the document already exists, and this is its id."""
+
+    detail: str = "Document already ingested"
+    document_id: int
+
+
+class SearchRequest(BaseModel):
+    """Body of ``POST /search``."""
+
+    query: str = Field(min_length=1, max_length=2000, description="Free-text query to embed.")
+    # NOTA: límite superior para que nadie pida 10.000 filas de golpe; 50 sobra
+    # para inspeccionar el ranking a mano.
+    k: int = Field(default=5, ge=1, le=50, description="Number of nearest chunks to return.")
+
+
+class SearchResult(BaseModel):
+    """One chunk of the ranking."""
+
+    chunk_id: int = Field(description="Primary key of the row in ``chunks``.")
+    document_id: int
+    chunk_type: str
+    content: str
+    distance: float = Field(
+        description="Cosine distance (0 = same direction; lower is more similar)."
+    )
+    metadata: dict
+
+
+class SearchResponse(BaseModel):
+    """Body returned by ``POST /search``.
+
+    NOTA: ``search_time_ms`` es el total (embeber la query + SQL). Se desglosa en
+    ``embedding_time_ms`` y ``db_time_ms`` porque lo que el índice HNSW del
+    directo va a acelerar es solo la parte de SQL; la llamada a OpenAI no cambia.
+    """
+
+    query: str
+    k: int
+    search_time_ms: int
+    embedding_time_ms: int
+    db_time_ms: int
+    results: list[SearchResult]

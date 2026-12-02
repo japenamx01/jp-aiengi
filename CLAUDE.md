@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository layout
 
-This repo currently contains a single project under `estimator/` — all commands below assume `cd estimator` first. The repo is part of a Master en AI Engineering and is intended to evolve module-by-module (CAG → RAG with vector DB in later modules).
+This repo currently contains a single project under `estimator/` — all commands below assume `cd estimator` first. The repo is part of a Master en AI Engineering and is intended to evolve module-by-module (CAG → RAG; Session 8 added the pgvector store).
 
 ## Common commands
 
@@ -30,9 +30,13 @@ uv run ruff format .
 
 # Docker (recommended dev path — bind-mounts app/ for live reload)
 docker compose up --build
+
+# Session 8: apply DB migrations / run the search examples
+docker compose run --rm estimator alembic upgrade head
+docker compose run --rm estimator python scripts/query_examples.py
 ```
 
-Service listens on `http://localhost:8000`; `/docs` (Swagger) and `/redoc` are enabled. Health probe at `GET /health`. Main API endpoint is `POST /api/v1/estimate`.
+Service listens on `http://localhost:8000`; `/docs` (Swagger) and `/redoc` are enabled. Health probe at `GET /health`. Main API endpoint is `POST /api/v1/estimate`; Session 8 adds `POST /embeddings/ingest` and `POST /search` (Postgres + pgvector).
 
 ## Architecture
 
@@ -59,13 +63,23 @@ Stress test (Session 6), `evals/stress/`:
 2. `evals/stress/run.py` walks `scenarios.py` (3 × 20 turns with fact-trackers) × PDF sizes (`fixtures/build_pdfs.py`, gitignored PDFs) × repeats against a running API and writes `results.csv`; `analyze.py` turns it into the tables of `REPORT.md`. The runner cache-busts turn 1 per session and sends the attachment on turn 1 only, by default.
 3. `evals/stress/metrics.py` defines its own `MetricResult` (there is no general evals framework in this repo yet). Facts tracked by the scenarios must not appear in the PDF filler text (a test checks it).
 
-Embedding pipeline (Session 7), `app/embedding_pipeline/` — first step towards RAG, nothing is persisted yet (pgvector arrives in Session 8):
+Embedding pipeline (Session 7), `app/embedding_pipeline/` — first step towards RAG (its HTTP contract was replaced in Session 8, see below):
 
-1. `POST /embeddings/ingest` (prefix `/embeddings`, no `/api/v1`, as the exercise specifies) takes `IngestRequest{budgets: list[Budget]}`; `sector`/`complexity` are closed `Literal`s, so unknown values are a 422.
+1. Session 7's `POST /embeddings/ingest` took `{budgets: list[Budget]}` and returned the vectors; `sector`/`complexity` are closed `Literal`s, so unknown values are a 422.
 2. `JSONStructuralChunker` (`chunker.py`): one `BudgetComponent` = one `Chunk`, no overlap or size splitting. `text` = parent header (`[Project: …]` / `[Client sector: … | Year: … | Main tech: …]`) + component detail; `metadata` holds filterable fields that are NOT embedded; `chunk_id = "{budget_id}::{component_id}"`; `token_count` via tiktoken (encoding loaded once at import).
 3. `OpenAIEmbedder` (`embedder.py`) calls `text-embedding-3-small` (1536 dims) directly through the OpenAI SDK (not `LLMWrapper`: Anthropic has no embeddings). Batches of 100, backoff 1s/2s/4s on `RateLimitError` only, one `embedding_batch_done` log per batch, `PRICE_PER_MILLION_TOKENS_USD` module constant. The client and `sleep` are injected so tests use fakes.
 4. `app/dependencies.py::build_embedder()` builds it from settings (`EMBEDDING_MODEL`, `max_retries=0` so the SDK does not retry on top of our backoff) and returns `None` without `OPENAI_API_KEY`; `get_embedder()` caches it and the router maps `None` or any API error to a generic 500 (detail only in the `embeddings_ingest_failed` log).
-5. `scripts/compare.py` (hand-written cosine, stdlib only) produced `SANITY_CHECK.md`; `scripts/preview_chunks.py` shows chunks/tokens with no API calls; `scripts/header_effect.py` measures how much the contextual header helps. Scripts add the project root to `sys.path` so they run both with `uv run python scripts/…` and `docker compose exec estimator python scripts/…`.
+5. `scripts/compare.py` (hand-written cosine, stdlib only) produced `SANITY_CHECK.md`; it was removed in Session 8 and its `cosine_similarity` now lives in `scripts/header_effect.py` (which measures how much the contextual header helps); `scripts/preview_chunks.py` shows chunks/tokens with no API calls. Scripts add the project root to `sys.path` so they run both with `uv run python scripts/…` and `docker compose exec estimator python scripts/…`.
+
+Vector store (Session 8), PostgreSQL + pgvector:
+
+1. `docker-compose.yml` adds `postgres` (`pgvector/pgvector:pg16`, volume `postgres_data`); `estimator` depends on it being healthy and gets `DATABASE_URL=postgresql+asyncpg://…@postgres:5432/estimator` (the settings default points to `localhost`).
+2. Schema is owned by **Alembic** (`alembic/`, async template). `env.py` takes the URL from `get_settings().DATABASE_URL` unless the caller already set `sqlalchemy.url` (tests do), uses `app.db.models.Base.metadata`, and registers `ischema_names["vector"]` so `alembic check` understands vector columns. Apply with `docker compose run --rm estimator alembic upgrade head`.
+3. `app/db/models.py`: `Document` 1→N `Chunk` (`ON DELETE CASCADE`, `metadata` JSONB mapped as attribute `metadata_` because `metadata` is reserved, `Vector(1536)` nullable, GIN index on `chunks.metadata`). **No vector index on purpose** (the live session adds HNSW). Models must match `0001_initial_schema.py`; `tests/db` runs `alembic check`.
+4. `app/db/database.py`: `get_engine()` / `get_session_factory()` cached singletons (no connection until first query, so the app starts without Postgres) and `get_db_session()` FastAPI dependency; `main.py` disposes the engine on shutdown.
+5. `POST /embeddings/ingest` takes `{source_path, document_type, content: Budget}` (one budget = one document). `ingest.py::ingest_budget` runs everything in one `session.begin()`: duplicate check → `flush` the document → chunk → embed (`asyncio.to_thread`, the OpenAI SDK is sync) → `add_all` chunks → commit. Duplicate `source_path` → 409 `{"detail": "Document already ingested", "document_id": N}` (JSONResponse); an embedder failure rolls back. Response `{document_id, chunks_created, embedding_dimension, ingestion_time_ms}`. `store.py` holds the SQL and never commits.
+6. `POST /search` `{query, k (1-50)}` embeds the query with the same embedder and orders by `Chunk.embedding.cosine_distance(...)` (`<=>`, aligned with the future `vector_cosine_ops` index). Response adds `embedding_time_ms` / `db_time_ms` to the required `search_time_ms`.
+7. `scripts/query_examples.py` ingests `data/budgets_sample.json` idempotently (`source_path = data/budgets_sample.json#<budget_id>`, 409 = already present) and runs the 5 exercise queries; its output is `output_examples.txt`.
 
 Key design points future changes should respect:
 
@@ -82,7 +96,8 @@ Key design points future changes should respect:
 
 - `tests/prompts/` — template tests: they assert on the rendered text only (no LLM, no network, milliseconds). They do not evaluate the quality of the model's answer.
 - `tests/test_stress_metrics.py` / `tests/test_stress_runner.py` — Session 6 metrics and an in-process run of the stress runner with a stub wrapper (no tokens).
-- `tests/embedding_pipeline/` — Session 7: chunker on the real sample, embedder with `FakeOpenAI` (`fakes.py`: batching, order, retries), endpoint via `dependency_overrides[get_embedder]`, and the cosine of `scripts/compare.py`. No tokens.
+- `tests/embedding_pipeline/` — Session 7: chunker on the real sample, embedder with `FakeOpenAI` (`fakes.py`: batching, order, retries), the cosine of `scripts/header_effect.py`, and Session 8 contract tests of `/embeddings/ingest` and `/search` that never touch the DB (422s, missing embedder). No tokens.
+- `tests/db/` — Session 8 integration tests against a **real** Postgres (the compose one, database `estimator_test`, created and migrated with Alembic in a session fixture; `TEST_DATABASE_URL` overrides it). They skip when Postgres is unreachable. They use `BagOfWordsOpenAI` (`fakes.py`: hashed, normalized 1536-dim vectors), `httpx.AsyncClient` + `ASGITransport` and a `NullPool` engine per test (asyncpg connections cannot cross event loops). Tables are truncated before each test.
 - `tests/test_session_endpoints.py` — Session 5 integration tests with `httpx.AsyncClient` + `ASGITransport` (`pytest.mark.anyio`), overriding `get_llm_wrapper` and `get_session_store`. Test PDFs/.docx are built in memory by `tests/helpers.py`.
 - Endpoint and stream tests replace the wrapper with a stub via `app.dependency_overrides[get_llm_wrapper]`; wrapper and cache tests use `fakeredis`.
 
@@ -94,10 +109,11 @@ Key design points future changes should respect:
 - `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` — at least one is required; the fallback needs both.
 - `REDIS_URL`, `CACHE_TTL` — exact-match cache (compose overrides `REDIS_URL` to `redis://redis:6379`).
 - `ESTIMATOR_API_BASE_URL` — where Streamlit reaches the API (compose sets `http://estimator:8000`).
-- `EMBEDDING_MODEL` — embeddings model for `/embeddings/ingest` and the scripts (default `text-embedding-3-small`); embeddings always need `OPENAI_API_KEY`.
+- `EMBEDDING_MODEL` — embeddings model for `/embeddings/ingest`, `/search` and the scripts (default `text-embedding-3-small`); embeddings always need `OPENAI_API_KEY`.
+- `DATABASE_URL` — async SQLAlchemy URL (`postgresql+asyncpg://…`); default `localhost:5432`, compose overrides the host to `postgres`.
 - `MAX_TURNS` — sliding-window size in user+assistant turns (default 6, current turn included).
 - `APP_ENV` — `development` | `staging` | `production` (controls log renderer).
 
 ## Docker
 
-Multi-stage Dockerfile: `builder` installs prod-only deps with `uv sync --no-install-project --no-dev`, `runtime` is a clean `python:3.11-slim` that only carries `/app/.venv`, `app/`, `ui/`, `streamlit_app.py`, `scripts/` and `data/`, runs as non-root `appuser`. There is a Docker-native HEALTHCHECK against `/health`. `docker-compose.yml` runs three services from that image plus Redis: `estimator` (API, :8000), `streamlit` (UI, :8501) and `redis`. It bind-mounts `./app` (plus `scripts/` and `data/` for the API, and `streamlit_app.py`, `ui/` for Streamlit) and adds `--reload` for dev — strip both for any production deployment.
+Multi-stage Dockerfile: `builder` installs prod-only deps with `uv sync --no-install-project --no-dev`, `runtime` is a clean `python:3.11-slim` that only carries `/app/.venv`, `app/`, `ui/`, `streamlit_app.py`, `scripts/`, `data/`, `alembic.ini` and `alembic/`, runs as non-root `appuser`. There is a Docker-native HEALTHCHECK against `/health`. `docker-compose.yml` runs the API and Streamlit from that image plus Redis and Postgres: `estimator` (API, :8000), `streamlit` (UI, :8501), `redis` and `postgres` (:5432). It bind-mounts `./app` (plus `scripts/`, `data/`, `alembic/` and `alembic.ini` for the API, and `streamlit_app.py`, `ui/` for Streamlit) and adds `--reload` for dev — strip both for any production deployment.
