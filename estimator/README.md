@@ -55,11 +55,14 @@ uv sync                                   # instala tambien pytest, ruff y faker
 uv run pytest                             # suite completa (~0.4 s, sin llamadas a APIs)
 uv run pytest tests/prompts -v            # solo los tests de templates
 uv run pytest tests/test_session_endpoints.py -v   # los tests de integracion de la sesion 5
+uv run pytest tests/db -v                 # sesion 8: Postgres real (docker compose up -d postgres)
 uv run ruff check .                       # lint
 ```
 
 Ningun test llama a OpenAI ni a Anthropic: el wrapper se sustituye por un stub y Redis
-por `fakeredis`, asi que la suite corre igual sin API keys.
+por `fakeredis`, asi que la suite corre igual sin API keys. Los tests de `tests/db/` usan el
+Postgres de compose en una BD aparte (`estimator_test`, creada y migrada con Alembic) y se
+saltan si Postgres no responde.
 
 ## Probar el servicio
 
@@ -85,12 +88,15 @@ estimator/
 │   ├── config.py                # Configuracion con Pydantic Settings (incluye MAX_TURNS)
 │   ├── dependencies.py          # Singletons: cache Redis, LLMWrapper, SessionStore,
 │   │                            #   chunker y embedder (Depends)
-│   ├── embedding_pipeline/      # Sesion 7: JSON -> chunks -> vectores (POST /embeddings/ingest)
-│   │   ├── schemas.py           # Budget/BudgetComponent -> Chunk/EmbeddedChunk/IngestResponse
+│   ├── db/                      # Sesion 8: engine async (asyncpg) y modelos Document/Chunk
+│   ├── embedding_pipeline/      # Sesion 7-8: JSON -> chunks -> vectores -> pgvector
+│   │   ├── schemas.py           # Budget/Chunk + contratos de ingest y search
 │   │   ├── chunker.py           # JSONStructuralChunker: 1 componente = 1 chunk + cabecera
 │   │   ├── embedder.py          # OpenAIEmbedder: lotes de 100, backoff, coste
-│   │   ├── router.py            # POST /embeddings/ingest
-│   │   └── SANITY_CHECK.md      # Las 3 parejas de compare.py + experimento de la cabecera
+│   │   ├── ingest.py            # Ingesta en una transaccion (409 duplicado, rollback)
+│   │   ├── store.py             # SQL: insertar documento/chunks, buscar por <=>
+│   │   ├── router.py            # POST /embeddings/ingest y POST /search
+│   │   └── SANITY_CHECK.md      # Sesion 7: 3 parejas + experimento de la cabecera
 │   ├── routers/
 │   │   ├── estimations.py       # POST /estimate, POST /estimate/stream (SSE),
 │   │   │                        #   POST /prompt/preview y GET /prompts/versions
@@ -141,11 +147,14 @@ estimator/
 │   ├── session4-form.png        # Captura de la interfaz de la sesion 4
 │   └── session5-conversation.png  # Conversacion de 3 turnos con la memoria visible
 ├── scripts/
-│   ├── compare.py               # Coseno entre dos textos (sanity check de embeddings)
+│   ├── query_examples.py        # Sesion 8: ingesta del sample + 5 busquedas (output_examples.txt)
 │   ├── preview_chunks.py        # Ver chunks y tokens sin llamar a OpenAI
 │   └── header_effect.py         # Cuanto aporta la cabecera de contexto
 ├── data/
 │   └── budgets_sample.json      # 15 presupuestos normalizados (52 componentes)
+├── alembic/                     # Sesion 8: env.py async + versions/0001_initial_schema.py
+├── alembic.ini
+├── output_examples.txt          # Sesion 8: salida de query_examples.py
 ├── streamlit_app.py             # Punto de entrada: st.navigation con las dos paginas
 ├── Dockerfile                   # Build multi-stage con uv (API y Streamlit)
 ├── docker-compose.yml           # API, Streamlit y Redis para desarrollo local
@@ -160,7 +169,103 @@ Con el servicio corriendo, accede a la documentacion Swagger UI en:
 - **Swagger UI:** [http://localhost:8000/docs](http://localhost:8000/docs)
 - **ReDoc:** [http://localhost:8000/redoc](http://localhost:8000/redoc)
 
+## Sesion 8 — pgvector: persistir embeddings y busqueda semantica
+
+El pipeline de la sesion 7 ya no devuelve los vectores por HTTP: los guarda en PostgreSQL +
+pgvector y `POST /search` busca los chunks mas cercanos a una pregunta con SQL. Es la "R" de
+RAG; la generacion con esos chunks llega en el modulo 4.
+
+```
+POST /embeddings/ingest {source_path, document_type, content}
+  └─ 1 transaccion: ¿duplicado? (409) → INSERT documents → chunker → embeddings (1 lote)
+                    → add_all(chunks) → COMMIT   (si OpenAI falla: ROLLBACK, nada huerfano)
+POST /search {query, k}
+  └─ embed(query) → SELECT ... ORDER BY embedding <=> :q LIMIT k   (sequential scan)
+```
+
+### Puesta en marcha
+
+```bash
+docker compose up -d --build                                       # API + postgres + redis + UI
+docker compose run --rm estimator alembic upgrade head             # crea extension, tablas e indices
+docker compose run --rm estimator python scripts/query_examples.py # ingesta + 5 queries
+docker compose exec postgres psql -U estimator -d estimator        # mirar las tablas a mano
+```
+
+El enunciado llama `ai_service` al servicio; aqui es `estimator` (el nombre que ya tenia). El
+script vive en `scripts/` como los de la sesion 7, y su salida contra el sample (15
+presupuestos, 52 chunks) esta en [`output_examples.txt`](output_examples.txt).
+
+| Pieza | Archivo |
+|---|---|
+| Postgres 16 + pgvector | `docker-compose.yml` (servicio `postgres`, volumen `postgres_data`, healthcheck) |
+| Migraciones | `alembic.ini`, `alembic/env.py` (async, URL desde `DATABASE_URL`, tipo `vector` registrado), `alembic/versions/0001_initial_schema.py` |
+| Modelos y conexion | `app/db/models.py` (`Document`, `Chunk`), `app/db/database.py` (engine async, `get_db_session`) |
+| Ingesta y busqueda | `app/embedding_pipeline/ingest.py` (la transaccion), `store.py` (el SQL), `router.py` (HTTP) |
+| Tests | `tests/db/` contra Postgres real en la BD `estimator_test` (se saltan sin BD); `tests/embedding_pipeline/test_ingest_endpoint.py` sin BD |
+
+### Decisiones del esquema
+
+**(a) Dos tablas y no una.** Un presupuesto produce N chunks. Con una sola tabla, la metadata
+del presupuesto (sector, ano, tecnologia, resumen) se repetiria en cada una de sus N filas:
+actualizarla obliga a tocar N filas a la vez y nada impide que diverjan. Con `documents` 1→N
+`chunks` cada dato vive una vez, la foreign key impide chunks sin documento y
+`ON DELETE CASCADE` borra los chunks al borrar su presupuesto, sin codigo de aplicacion.
+`source_path` en `documents` es ademas la clave del 409: relanzar la ingesta no duplica nada.
+
+**(b) Metadata en JSONB y no en columnas.** Lo estable y que siempre se consulta va en
+columnas tipadas (`document_type`, `chunk_type`, fechas), con indices B-tree normales. Lo
+que el chunker puede enriquecer (sector, tecnologias, horas, complejidad, `chunk_key`) va en
+`metadata JSONB`: anadir un campo nuevo no exige una migracion, y el indice GIN permite
+filtrar por cualquier clave (`metadata @> '{"complexity": "high"}'`). Guardar todo en JSONB
+perderia tipos e indices; crear una columna por cada campo convertiria cada cambio del
+pipeline en una migracion.
+
+**(c) `cosine_distance` (`<=>`) y no L2 ni inner product.** Los embeddings de OpenAI estan
+normalizados (norma 1), asi que coseno e inner product (`<#>`) dan exactamente el mismo
+orden; L2 (`<->`) mide tambien la longitud, que en texto no aporta significado. Elegimos
+coseno por tres motivos: es la convencion de la literatura RAG, sigue siendo correcto si
+manana cambiamos a un modelo que no normaliza, y el indice HNSW del directo se creara con
+`vector_cosine_ops`. El operador de la query y la operator class del indice deben
+coincidir: si no, Postgres ignora el indice sin avisar y vuelve al sequential scan.
+
+**(d) Por que todavia no hay indice vectorial.** Con 52 chunks el sequential scan calcula
+las 52 distancias en ~1 ms (`EXPLAIN ANALYZE` muestra `Seq Scan on chunks`). Es la linea
+base: en el directo se crea el HNSW y se mide el antes y el despues, algo imposible si el
+indice ya existiera. Ademas, HNSW e IVFFlat son aproximados (pueden perder vecinos
+reales): aqui el resultado es exacto y sirve de referencia. En `/search`,
+`search_time_ms` se desglosa en `embedding_time_ms` (~200-300 ms de OpenAI) y `db_time_ms`
+(~5 ms): el indice solo podra mejorar la segunda parte.
+
+Otras decisiones menores: `vector(1536)` fijo (cambiar de modelo obliga a re-embeber todo);
+`embedding` nullable (para una futura ingesta asincrona); en `documents.metadata` no se guarda
+el nombre del cliente (PII, sesion 6); `source_path` tiene indice normal y no UNIQUE, como
+pide el enunciado, asi que dos ingestas identicas simultaneas podrian colarse (un UNIQUE lo
+cerraria en la BD).
+
+### Lo que muestran las 5 queries
+
+- **Directa** y **reformulada** devuelven los mismos 4 chunks del presupuesto de banca movil
+  (0.41 y 0.41): el modelo capta "token-based access control for banking" ≈ "JWT for
+  financial sector" sin compartir palabras.
+- **Fuera de dominio** (restaurantes): lo mas cercano es una app de reparto con reserva de
+  franjas (0.57). Siempre hay un top-k aunque no haya nada relevante: hara falta un umbral
+  de distancia (sesion 9).
+- **Ambigua**: distancias apelotonadas (0.598-0.620) entre sectores distintos, sin un ganador.
+- **Muy especifica** (monolito → microservicios con Kubernetes): el sample no tiene ese
+  proyecto y todas las distancias son las mas altas de las cinco (≥0.67).
+
+### Fuera de scope (se ve en el directo)
+
+Indices HNSW/IVFFlat, filtros por metadata en la busqueda, busqueda hibrida (full-text +
+vector) y tuning (`shared_buffers`, `maintenance_work_mem`, `ef_search`).
+
 ## Sesion 7 — Pipeline minimo de embeddings y chunking
+
+> **Nota (sesion 8):** el contrato de `POST /embeddings/ingest` descrito aqui (lista de
+> `budgets` y vectores en la respuesta) ya no existe: ahora persiste un presupuesto por
+> llamada (ver sesion 8). `compare.py` se sustituyo por `scripts/query_examples.py`; la
+> funcion coseno sigue en `scripts/header_effect.py`.
 
 Primer paso del CAG hacia la busqueda semantica (RAG): convertir los presupuestos
 historicos en JSON en vectores. **No se persiste nada**: los vectores se generan en

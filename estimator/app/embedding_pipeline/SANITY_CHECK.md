@@ -1,7 +1,7 @@
 # Sanity check de los embeddings
 
 - **Modelo:** `text-embedding-3-small`, 1536 dimensiones (por defecto, sin recortar).
-- **Herramienta:** `scripts/compare.py`. Reutiliza `OpenAIEmbedder` y calcula la coseno a mano con `math`.
+- **Herramienta:** `scripts/compare.py` (eliminado en la sesión 8, sustituido por `scripts/query_examples.py`; la función coseno sigue en `scripts/header_effect.py`). Reutiliza `OpenAIEmbedder` y calcula la coseno a mano con `math`.
 - **Fecha:** 2026-11-24.
 - **Reproducible:** el mismo valor sale dentro del contenedor (`docker compose exec estimator python scripts/compare.py ...`) y fuera (`uv run python scripts/compare.py ...`).
 

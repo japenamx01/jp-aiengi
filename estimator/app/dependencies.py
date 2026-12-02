@@ -63,7 +63,7 @@ def get_chunker() -> JSONStructuralChunker:
 def build_embedder() -> OpenAIEmbedder | None:
     """Build an embedder from settings, or ``None`` if OPENAI_API_KEY is missing.
 
-    NOTA: compartido por el endpoint y por scripts/compare.py, así los dos usan
+    NOTA: compartido por los endpoints y por scripts/header_effect.py, así todos usan
     exactamente el mismo modelo y la misma configuración.
     """
     settings = get_settings()
