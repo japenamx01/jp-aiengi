@@ -16,9 +16,17 @@ services:
     # (redis://localhost:6379) is meant for running uvicorn outside Docker.
     environment:
       REDIS_URL: redis://redis:6379
+      # Session 8: dentro de la red de compose Postgres se llama "postgres", no
+      # localhost. El driver +asyncpg es el que usa SQLAlchemy async.
+      DATABASE_URL: postgresql+asyncpg://estimator:estimator@postgres:5432/estimator
 
+    # NOTA: "service_healthy" espera al healthcheck (pg_isready), no solo a que
+    # arranque el contenedor; así la API no intenta conectar a un Postgres que
+    # todavía está inicializando el cluster.
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
 
     # Bind-mount the app/ directory so code changes are reflected immediately
@@ -28,6 +36,9 @@ services:
       # Session 7: edit the scripts / sample without rebuilding the image.
       - ./scripts:/app/scripts
       - ./data:/app/data
+      # Session 8: migraciones editables sin reconstruir la imagen.
+      - ./alembic:/app/alembic
+      - ./alembic.ini:/app/alembic.ini
 
     # Override the default CMD to enable auto-reload on file changes.
     # Remove --reload for production deployments.
@@ -96,5 +107,28 @@ services:
       retries: 3
     restart: unless-stopped
 
+  # Session 8: Postgres 16 con la extensión pgvector ya compilada. Basta un
+  # CREATE EXTENSION vector (lo hace la primera migración de Alembic).
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: estimator-postgres
+    environment:
+      POSTGRES_DB: estimator
+      POSTGRES_USER: estimator
+      POSTGRES_PASSWORD: estimator
+    ports:
+      - "5432:5432"
+    # NOTA: volumen con nombre: los documentos y vectores sobreviven a un
+    # `docker compose down`. Solo `down -v` los borra.
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U estimator -d estimator"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
 volumes:
   redis_data:
+  postgres_data:

@@ -42,10 +42,14 @@ COPY --from=builder /app/.venv /app/.venv
 COPY app/ /app/app/
 COPY streamlit_app.py /app/
 COPY ui/ /app/ui/
-# Session 7: CLI scripts (compare.py, preview_chunks.py) and the budgets sample,
-# so `docker compose exec estimator python scripts/compare.py` works.
+# Session 7/8: CLI scripts (query_examples.py, preview_chunks.py) and the budgets sample,
+# so `docker compose run --rm estimator python scripts/query_examples.py` works.
 COPY scripts/ /app/scripts/
 COPY data/ /app/data/
+# Session 8: migraciones de Alembic, para `docker compose run --rm estimator
+# alembic upgrade head`.
+COPY alembic.ini /app/
+COPY alembic/ /app/alembic/
 
 # Ensure the non-root user owns everything it needs to run.
 RUN chown -R appuser:appgroup /app
