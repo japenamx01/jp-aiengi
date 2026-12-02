@@ -49,7 +49,9 @@ def test_metadata_has_filterable_fields_but_client_name_is_not_embedded(budgets,
         "year",
         "complexity",
         "estimated_hours",
+        "technologies",
     }
+    assert chunks[0].metadata["technologies"] == budgets[0].components[0].tech_stack
     # NOTA: el nombre del cliente no aparece en el texto embebido: no aporta
     # significado para comparar trabajos y es un dato sensible (Sesión 6, PII).
     assert budgets[0].client_metadata.name not in chunks[0].text

@@ -62,6 +62,10 @@ class JSONStructuralChunker:
                 "year": budget.year,
                 "complexity": component.complexity,
                 "estimated_hours": component.estimated_hours,
+                # NOTA (Session 8): la lista de tecnologías del componente. Va al
+                # JSONB de chunks, consultable con el índice GIN
+                # (metadata @> '{"technologies": ["kafka"]}') sin migrar el esquema.
+                "technologies": component.tech_stack,
             },
             token_count=count_tokens(text),
         )
