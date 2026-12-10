@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This repo currently contains a single project under `estimator/` — all commands below assume `cd estimator` first. The repo is part of a Master en AI Engineering and is intended to evolve module-by-module (CAG → RAG; Session 8 added the pgvector store).
 
+Session 9 pre-work lives at the repo root: `arquitectura-actual.md` (architectural diagnosis of the S08 system, no code changes) and `examples/` (`transcripts/` provided by the course + `trace_s09.py`, a client-only script that reproduces the trace: run it from `estimator/` with `uv run python ../examples/trace_s09.py ../examples/transcripts/02_ambiguous.txt`).
+
 ## Common commands
 
 Dependency / runtime management uses **uv** (Astral) and Python 3.11.
