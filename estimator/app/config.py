@@ -131,6 +131,12 @@ class Settings(BaseSettings):
     RETRIEVAL_API_KEY: str | None = None
     ESTIMATE_API_KEY: str | None = None
 
+    # --- Session 10 starter kit: cross-encoder reranker ---
+    # Multilingual cross-encoder (ES+EN), small enough to run on CPU. Only the
+    # model name ships with the kit; the hybrid/rerank switches come with the
+    # exercise implementation.
+    RERANKER_MODEL: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+
     @model_validator(mode="after")
     def validate_at_least_one_api_key(self) -> "Settings":
         """LiteLLM may try either provider via fallback, so we require at least one key."""
