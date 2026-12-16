@@ -403,3 +403,60 @@ La híbrida no tiene ese límite en la rama léxica, así que rellena el top-5.
 6. **Advertencia sobre el tamaño de la muestra.** Son 5 consultas y 60 chunks: la
    diferencia entre 0,80 y 0,84 es **un solo chunk**. Sirve para ver tendencias y
    mecanismos (como el de Q5), no para afirmar que una configuración es "un 5 % mejor".
+
+### Contraste con el golden set del instructor (`upstream/session_10`)
+
+Ejecuté su golden set (5 consultas cortas en inglés, muy parecidas a los
+`project_summary`) con **mi** pipeline y mi script:
+
+| Config | precision@5 (umbral 0,6) | budget recall@5 | precision@5 (sin umbral) |
+|---|---|---|---|
+| A vector | **0,92** | **0,80** | **0,92** |
+| B hybrid | 0,88 | 0,70 | 0,88 |
+| C vector + rerank | 0,92 | 0,70 | 0,92 |
+| D hybrid + rerank | 0,92 | 0,70 | 0,92 |
+
+Con consultas que se parecen tanto al texto indexado, la vectorial ya está en el techo
+y nada la supera. Ni la híbrida ni el reranker aportan precisión; los dos bajan algo la
+cobertura de presupuestos.
+
+## Paso 5 — Conclusiones
+
+En este corpus (17 presupuestos, 60 chunks) **la búsqueda vectorial sola ya está cerca
+del techo**, y ninguna técnica avanzada la mejora de forma clara.
+
+- **La híbrida aporta cobertura, no precisión.** En mi golden set es la única
+  configuración que recupera todos los presupuestos relevantes (budget recall 1,00
+  frente a 0,93). Lo consigue gracias a términos exactos como *HL7 FHIR* o *PSD2*, que
+  el embedding diluye, y cuesta unos 2 ms más. Con las consultas cortas del instructor,
+  en cambio, la cobertura baja (0,80 → 0,70).
+- **El reranker no mejoró la precisión en ninguno de los dos golden sets** y multiplica
+  la latencia por ~500 (≈2,5 s en CPU con 50 candidatos).
+  - Con la transcripción larga en español la empeora: sus puntuaciones quedan planas y
+    gana el chunk más largo.
+  - Tiende a llenar el top-5 con chunks de un solo presupuesto.
+- **Recomendación para el estimador:**
+  - modo **híbrido sin rerank** por defecto;
+  - el cross-encoder solo con la consulta **reformulada** (corta), con un recall de ~20
+    y tras volver a medir sobre un corpus mayor, donde el recall inicial sí deja fuera
+    documentos relevantes y el reranker tiene algo que rescatar.
+- **Limitación honesta:** son 5 consultas y la diferencia entre 0,80 y 0,84 es un solo
+  chunk. Los números señalan mecanismos (cobertura léxica, consultas largas, concentración
+  del reranker), no ganancias porcentuales fiables.
+
+## Comparación con la solución del instructor (`upstream/session_10`, ff6b16b)
+
+Revisada solo al final, como acordamos.
+
+| Tema | Instructor | Esta implementación | Comentario |
+|---|---|---|---|
+| Migración | `english`, columna generada + GIN | Igual | Coinciden; también él detectó que el corpus está en inglés |
+| Consulta léxica | `plainto_tsquery` (**AND** de todas las palabras) | **OR** de los lexemas, construido en SQL | Con AND, una consulta larga no encuentra ningún chunk y la híbrida se reduce a la vectorial (hallazgo del paso 1) |
+| Ranking léxico | `ts_rank_cd` (densidad de cobertura) | `ts_rank` | Para RRF solo importa el orden; diferencia menor |
+| Ejecución de las ramas | Secuencial, una sesión | En paralelo, una sesión por rama | Latencia ≈ la rama más lenta, no la suma |
+| Soft-fail | `low_confidence` solo si no hay ningún resultado | Ligado al umbral **semántico** | Con OR, una coincidencia léxica sola no garantiza relevancia |
+| Tamaño tras el rerank | `rerank_top_n` fijo (5), aparte de `top_k` | Corta a `top_k` | El suyo devuelve 5 aunque se pida 10 |
+| Interruptores | Settings + override en Redis en caliente (`RuntimeRetrievalConfig` + API) | Settings + campo por petición | El suyo permite cambiarlo en directo desde la UI; el mío permite reproducir A/B/C/D por petición |
+| Fallo del reranker | La excepción se propaga | Vuelve al orden del recall, el log lo avisa y el script de medición aborta | — |
+| Golden set | Consultas cortas en inglés, criterio amplio (p. ej. 007 relevante para un storefront) | Criterio escrito y estricto; incluye una paráfrasis y una transcripción en español | Su set favorece a la vectorial; el mío mete a prueba los casos difíciles |
+| Latencia | Media | Mediana en caliente, con calentamiento previo | La media se dispara con la carga del modelo |

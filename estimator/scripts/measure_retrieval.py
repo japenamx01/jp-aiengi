@@ -144,7 +144,12 @@ async def main(args) -> dict:
             "runs": args.runs,
             "reranker_model": get_settings().RERANKER_MODEL,
         },
-        "ceiling_precision_at_k": statistics.mean(q["max_chunk_precision_at_5"] for q in queries),
+        # Optional per query: golden sets without it (e.g. the instructor's) report None.
+        "ceiling_precision_at_k": (
+            statistics.mean(q["max_chunk_precision_at_5"] for q in queries)
+            if all("max_chunk_precision_at_5" in q for q in queries)
+            else None
+        ),
         "summary": summary,
         "per_query": per_query,
     }
@@ -162,9 +167,10 @@ def to_markdown(report: dict) -> str:
             f"| {name} | {s['search_mode']} | {rerank} | {s['precision_at_k']:.2f} "
             f"| {s['budget_recall_at_k']:.2f} | {s['median_latency_ms']:.0f} |"
         )
-    lines.append(
-        f"\nCeiling precision@{k} (golden-set average): {report['ceiling_precision_at_k']:.2f}\n"
-    )
+    if report["ceiling_precision_at_k"] is not None:
+        ceiling = report["ceiling_precision_at_k"]
+        lines.append(f"\nCeiling precision@{k} (golden-set average): {ceiling:.2f}")
+    lines.append("")
 
     configs = list(report["summary"])
     lines.append("| Query | " + " | ".join(f"{c} P@{k}" for c in configs) + " |")
