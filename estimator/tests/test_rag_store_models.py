@@ -44,5 +44,21 @@ def test_relational_indexes_present():
         "ix_chunks_document_id",
         "ix_chunks_chunk_type",
         "ix_chunks_metadata_gin",
+        "ix_chunks_content_tsv",  # Session 10 — GIN over the lexical column
     }
     assert {index.name for index in DocumentRow.__table__.indexes} == {"ix_documents_source_path"}
+
+
+def test_content_tsv_is_a_generated_english_tsvector():
+    """Session 10: the lexical column is computed by Postgres, never by the app.
+
+    ``Computed(persisted=True)`` keeps it out of INSERT/UPDATE, and the text
+    search configuration must match the corpus language (English) so stemming
+    and stop words are the right ones.
+    """
+    column = ChunkRow.__table__.c.content_tsv
+    assert column.computed is not None
+    assert column.computed.persisted is True
+    assert "to_tsvector('english', content)" in str(column.computed.sqltext)
+    gin = next(i for i in ChunkRow.__table__.indexes if i.name == "ix_chunks_content_tsv")
+    assert gin.dialect_options["postgresql"]["using"] == "gin"
