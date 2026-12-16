@@ -135,17 +135,7 @@ async def search_chunks(
         log.error("rag_filtered_search_failed", error_type=type(exc).__name__, error=str(exc)[:200])
         raise RetrievalError("Vector store query failed.") from exc
 
-    chunks = [
-        RetrievedChunk(
-            id=row.id,
-            content=row.content,
-            sector=str(row.metadata_.get("client_sector", "unknown")),
-            project_year=int(row.metadata_.get("year", 0)),
-            chunk_type=row.chunk_type,
-            distance=float(row.distance),
-        )
-        for row in rows
-    ]
+    chunks = [row_to_chunk(row) for row in rows]
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     log.info(
         "rag_filtered_search_done",
@@ -159,4 +149,21 @@ async def search_chunks(
         chunks=chunks,
         low_confidence=not chunks,
         candidates_evaluated=candidates_evaluated,
+    )
+
+
+def row_to_chunk(row) -> RetrievedChunk:
+    """Map a store row (vector or lexical branch) onto the retrieval contract.
+
+    Flattens the JSONB metadata into typed fields so the generator, the citation
+    validator and the measurement script see a stable shape.
+    """
+    return RetrievedChunk(
+        id=row.id,
+        content=row.content,
+        sector=str(row.metadata_.get("client_sector", "unknown")),
+        project_year=int(row.metadata_.get("year", 0)),
+        chunk_type=row.chunk_type,
+        distance=float(row.distance),
+        budget_id=row.metadata_.get("budget_id"),
     )

@@ -29,6 +29,10 @@ _SETTINGS = SimpleNamespace(
     GENERATION_MAX_TOKENS=64_000,
     RETRIEVAL_TOP_K=10,
     RETRIEVAL_DISTANCE_THRESHOLD=0.6,
+    RETRIEVAL_SEARCH_MODE="vector",
+    RETRIEVAL_RECALL_TOP_K=50,
+    RRF_K=60,
+    RERANKER_ENABLED=False,
     MAX_CONTEXT_TOKENS=100_000,
 )
 
@@ -102,7 +106,7 @@ def wire(monkeypatch):
 
         monkeypatch.setattr(orch, "get_settings", lambda: _SETTINGS)
         monkeypatch.setattr(orch, "reformulate_query", fake_reformulate)
-        monkeypatch.setattr(orch, "search_chunks", fake_search)
+        monkeypatch.setattr(orch, "retrieve", fake_search)
         monkeypatch.setattr(orch, "generate_estimate", fake_generate)
         monkeypatch.setattr(deps, "get_embedder", lambda: SimpleNamespace(embed_one=fake_embed))
         monkeypatch.setattr(deps, "get_token_encoder", lambda: CharEncoder())

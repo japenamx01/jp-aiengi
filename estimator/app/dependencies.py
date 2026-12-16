@@ -33,6 +33,7 @@ from app.foundation.llm.wrapper import LLMWrapper
 from app.foundation.persistence.database import get_async_session_factory
 from app.generation.rag.ingest_service import RagIngestService
 from app.generation.rag.retriever import SemanticRetriever
+from app.generation.rag.retrieval.reranker import CrossEncoderReranker
 from app.generation.rag.store.repository import ChunkStore
 from app.generation.conversation.store import SessionStore
 
@@ -106,6 +107,15 @@ def get_embedder() -> OpenAIEmbedder | None:
 def get_chunk_store() -> ChunkStore:
     """Stateless async data-access layer over documents/chunks."""
     return ChunkStore()
+
+
+# --- Session 10: cross-encoder reranker --------------------------------------
+
+
+@lru_cache
+def get_reranker() -> CrossEncoderReranker:
+    """Process-wide reranker. Cheap to build: the model loads on first rerank."""
+    return CrossEncoderReranker.from_settings()
 
 
 @lru_cache

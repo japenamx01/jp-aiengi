@@ -131,6 +131,30 @@ class Settings(BaseSettings):
     RETRIEVAL_API_KEY: str | None = None
     ESTIMATE_API_KEY: str | None = None
 
+    # --- Session 10 starter kit: cross-encoder reranker ---
+    # Multilingual cross-encoder (ES+EN), small enough to run on CPU. Only the
+    # model name ships with the kit; the hybrid/rerank switches come with the
+    # exercise implementation.
+    RERANKER_MODEL: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+
+    # --- Session 10: hybrid search (step 2) ---
+    # Default retrieval mode. "vector" = Session 9 behaviour (dense k-NN only);
+    # "hybrid" = dense + full-text branches fused with Reciprocal Rank Fusion.
+    # Overridable per request (RetrievalRequest.search_mode).
+    RETRIEVAL_SEARCH_MODE: Literal["vector", "hybrid"] = "vector"
+    # How many candidates EACH branch contributes before fusion. Wider than the
+    # final top_k on purpose: fusion can only promote what a branch returned.
+    RETRIEVAL_RECALL_TOP_K: int = 50
+    # RRF smoothing constant (Cormack et al. 2009 default).
+    RRF_K: int = 60
+
+    # --- Session 10: cross-encoder reranking (step 3) ---
+    # When true, retrieval recalls RETRIEVAL_RECALL_TOP_K candidates and the
+    # cross-encoder keeps the best top_k. Off by default: it adds CPU latency
+    # and a ~470 MB model download on first use. Overridable per request
+    # (RetrievalRequest.rerank).
+    RERANKER_ENABLED: bool = False
+
     @model_validator(mode="after")
     def validate_at_least_one_api_key(self) -> "Settings":
         """LiteLLM may try either provider via fallback, so we require at least one key."""

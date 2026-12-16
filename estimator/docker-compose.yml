@@ -35,6 +35,11 @@ services:
       - ./scripts:/app/scripts
       - ./alembic:/app/alembic
       - ./alembic.ini:/app/alembic.ini
+      # Session 10: golden set in, measurement report out (scripts/measure_retrieval.py).
+      - ./evals:/app/evals
+      # Session 10: persist the cross-encoder weights (~470 MB) across
+      # container recreations, so a `--force-recreate` does not re-download them.
+      - hf_cache:/home/appuser/.cache/huggingface
 
     # Apply pending migrations on startup, then run uvicorn with auto-reload.
     # Remove --reload for production deployments.
@@ -113,3 +118,4 @@ services:
 volumes:
   redis_data:
   estimator_postgres_data:
+  hf_cache:

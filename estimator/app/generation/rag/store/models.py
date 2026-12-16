@@ -30,14 +30,20 @@ from __future__ import annotations
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import BigInteger, ForeignKey, Index, String, Text, func, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import BigInteger, Computed, ForeignKey, Index, String, Text, func, text
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import DateTime
 
 from app.foundation.persistence.models import Base
 
 EMBEDDING_DIMENSIONS = 1536  # text-embedding-3-small
+
+# Text-search configuration for the lexical branch (Session 10). It must match
+# the language of the corpus text (English) and be used on BOTH sides: the
+# generated column below and the query (websearch_to_tsquery). Mixing configs
+# would stem the document and the query differently and silently miss matches.
+FTS_CONFIG = "english"
 
 
 class DocumentRow(Base):
@@ -65,6 +71,7 @@ class ChunkRow(Base):
         Index("ix_chunks_document_id", "document_id"),
         Index("ix_chunks_chunk_type", "chunk_type"),
         Index("ix_chunks_metadata_gin", "metadata", postgresql_using="gin"),
+        Index("ix_chunks_content_tsv", "content_tsv", postgresql_using="gin"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -75,6 +82,14 @@ class ChunkRow(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(
         Vector(EMBEDDING_DIMENSIONS), nullable=True
+    )
+    # Session 10 — lexical branch. Postgres computes it from ``content`` on every
+    # write (GENERATED ... STORED, migration 0003), so the ORM never sets it:
+    # ``Computed`` tells SQLAlchemy to leave it out of INSERT/UPDATE statements.
+    content_tsv: Mapped[str | None] = mapped_column(
+        TSVECTOR,
+        Computed(f"to_tsvector('{FTS_CONFIG}', content)", persisted=True),
+        nullable=True,
     )
     metadata_: Mapped[dict] = mapped_column(
         "metadata", JSONB, nullable=False, server_default=text("'{}'::jsonb")

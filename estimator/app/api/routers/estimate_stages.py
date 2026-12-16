@@ -39,7 +39,7 @@ from app.generation.rag.errors import RagError, RetrievalError
 from app.generation.rag.estimator import generate_estimate
 from app.generation.rag.observability import log_stage
 from app.generation.rag.query_reformulator import compose_search_text, reformulate_query
-from app.generation.rag.retriever import search_chunks
+from app.generation.rag.retrieval.pipeline import retrieve as retrieve_chunks
 from app.generation.rag.schemas import (
     AssembleRequest,
     AssembleResult,
@@ -98,8 +98,14 @@ async def retrieve(request: Request, payload: RetrievalRequest) -> RetrievalResu
     try:
         with log_stage("retrieval", request_id, sectors=payload.sectors):
             query_embedding = await asyncio.to_thread(embedder.embed_one, payload.query_text)
-            return await search_chunks(
-                query_embedding,
+            settings = get_settings()
+            return await retrieve_chunks(
+                query_embedding=query_embedding,
+                query_text=payload.query_text,
+                search_mode=payload.search_mode or settings.RETRIEVAL_SEARCH_MODE,
+                recall_top_k=settings.RETRIEVAL_RECALL_TOP_K,
+                rrf_k=settings.RRF_K,
+                rerank=settings.RERANKER_ENABLED if payload.rerank is None else payload.rerank,
                 top_k=payload.top_k,
                 distance_threshold=payload.distance_threshold,
                 sectors=payload.sectors,

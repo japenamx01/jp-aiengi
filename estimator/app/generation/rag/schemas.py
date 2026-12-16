@@ -187,6 +187,13 @@ class RetrievedChunk(BaseModel):
     project_year: int
     chunk_type: str
     distance: float = Field(description="Cosine distance (lower = more similar).")
+    # Session 10: the parent budget, from the chunk's JSONB metadata. Relevance is
+    # judged per BUDGET (the golden set annotates budgets, not chunks), so the
+    # measurement needs it. Optional: chunks ingested without it stay valid.
+    budget_id: str | None = None
+    # Session 10: cross-encoder relevance (higher = better), set only when the
+    # chunk went through reranking. None = recall order was kept.
+    rerank_score: float | None = None
 
 
 class RetrievalResult(BaseModel):
@@ -282,6 +289,12 @@ class RetrievalRequest(BaseModel):
     project_year_min: int | None = Field(default=None, ge=2010, le=2100)
     project_year_max: int | None = Field(default=None, ge=2010, le=2100)
     chunk_types: list[str] | None = None
+    # Session 10: "vector" or "hybrid". None = use the RETRIEVAL_SEARCH_MODE
+    # setting, so existing clients keep the configured default.
+    search_mode: Literal["vector", "hybrid"] | None = None
+    # Session 10: cross-encoder reranking on/off for this request. None = use the
+    # RERANKER_ENABLED setting.
+    rerank: bool | None = None
 
 
 class EstimateRequest(BaseModel):

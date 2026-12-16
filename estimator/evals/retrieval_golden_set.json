@@ -1,0 +1,63 @@
+{
+  "description": "Session 10 retrieval golden set: 5 queries hand-annotated against the 17 budgets of data/budgets_sample.json.",
+  "relevance_criterion": "Binary, judged per BUDGET (not per chunk). A budget is relevant to a query when at least one of its components implements a capability the query explicitly asks for, closely enough that an estimator would cite it as the historical reference for that capability. Sharing a sector or a generic word (platform, dashboard, audit) is not enough. Annotated by reading every component name and description before running any retrieval.",
+  "metric_notes": "A retrieved chunk counts as relevant when its budget is in relevant_budget_ids. precision@5 divides by 5 even if fewer chunks come back. max_chunk_precision_at_5 is the ceiling when the relevant budgets have fewer than 5 chunks between them.",
+  "queries": [
+    {
+      "id": "Q1",
+      "kind": "exact_terms",
+      "query": "PSD2 Berlin Group connectors with strong customer authentication (SCA) for account information and payment initiation",
+      "relevant_budget_ids": ["BUD-2024-001"],
+      "borderline_not_relevant": {
+        "BUD-2024-003": "Payment gateway authorizes card payments for merchants; PSD2 payment initiation is a different (bank-side, regulated) capability.",
+        "BUD-2024-016": "Core banking, but no open-banking API or SCA."
+      },
+      "max_chunk_precision_at_5": 0.8
+    },
+    {
+      "id": "Q2",
+      "kind": "exact_terms_multi_budget",
+      "query": "Healthcare platform that ingests patient data from external sources (HL7 FHIR records and wearable devices) and protects it with consent tracking and de-identification",
+      "relevant_budget_ids": ["BUD-2024-009", "BUD-2024-010", "BUD-2024-012"],
+      "borderline_not_relevant": {
+        "BUD-2024-011": "Healthcare sector, but prescriptions and pharmacy stock: none of the asked capabilities.",
+        "BUD-2024-013": "High-volume sensor ingestion, but machine telemetry, not patient data."
+      },
+      "max_chunk_precision_at_5": 1.0
+    },
+    {
+      "id": "Q3",
+      "kind": "domain_keywords",
+      "query": "Card payment processing with real-time fraud scoring, refunds, merchant payouts and settlement reconciliation",
+      "relevant_budget_ids": ["BUD-2024-003", "BUD-2024-006"],
+      "borderline_not_relevant": {
+        "BUD-2024-001": "Internal ledger reconciliation, not settlement against an acquirer or processor.",
+        "BUD-2024-005": "Checkout only hands off to a payment provider.",
+        "BUD-2024-017": "One-line 'Pay with card' ticket with no processing behind it."
+      },
+      "max_chunk_precision_at_5": 1.0
+    },
+    {
+      "id": "Q4",
+      "kind": "paraphrase_no_shared_terms",
+      "query": "Software to plan our delivery vans' daily routes within customer time windows and to keep warehouse stock and picking accurate",
+      "relevant_budget_ids": ["BUD-2024-007", "BUD-2024-014"],
+      "borderline_not_relevant": {
+        "BUD-2024-011": "Pharmacy inventory with reorder points; no picking and no routing.",
+        "BUD-2024-008": "Returns warehouse grading, not stock or picking."
+      },
+      "max_chunk_precision_at_5": 1.0
+    },
+    {
+      "id": "Q5",
+      "kind": "long_spanish_transcript",
+      "query": "Bueno, os cuento un poco el contexto. Somos una plataforma donde artesanos de toda España venden sus productos. Ahora mismo lo gestionamos casi todo a mano y queremos profesionalizarlo. Lo primero es el alta de vendedores: que se registren solos, que verifiquemos su identidad y que nos den la cuenta bancaria donde cobrar. Luego, cada semana les tenemos que pagar lo que han vendido descontando nuestra comisión, y ahora eso lo hace una persona con una hoja de cálculo. También nos pasa mucho que un comprador abre una reclamación porque el producto llegó roto, y necesitamos un flujo para que las dos partes aporten pruebas y poder devolver parte del dinero. Y por último las devoluciones: queremos un portal donde el cliente pida la devolución, imprima la etiqueta y nosotros decidamos si el artículo vuelve a stock o no.",
+      "relevant_budget_ids": ["BUD-2024-006", "BUD-2024-008"],
+      "borderline_not_relevant": {
+        "BUD-2024-002": "Has KYC checks, but for loan applicants inside a credit workflow.",
+        "BUD-2024-003": "Merchant dashboard shows payouts and refunds, but the asked capabilities (vendor payouts, disputes) live in 006."
+      },
+      "max_chunk_precision_at_5": 1.0
+    }
+  ]
+}

@@ -36,13 +36,21 @@ RUN groupadd --system appgroup && \
 WORKDIR /app
 
 # Bring in the pre-built virtual environment from the builder stage.
-COPY --from=builder /app/.venv /app/.venv
+# --chown sets ownership AS the files are copied. A separate `RUN chown -R`
+# would rewrite every file into a NEW layer, duplicating the whole venv
+# (~3.5 GB once torch is in) inside the image.
+COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
 
 # Copy application source code.
-COPY app/ /app/app/
+COPY --chown=appuser:appgroup app/ /app/app/
 
-# Ensure the non-root user owns everything it needs to run.
-RUN chown -R appuser:appgroup /app
+# The WORKDIR itself was created by root; hand it over (non-recursive, cheap).
+# The Hugging Face cache dir is pre-created as appuser so the named volume that
+# compose mounts there (reranker weights) inherits appuser ownership instead of
+# root's — otherwise the first model download fails with a permission error.
+RUN chown appuser:appgroup /app && \
+    mkdir -p /home/appuser/.cache/huggingface && \
+    chown -R appuser:appgroup /home/appuser/.cache
 
 # Put the virtual environment's bin directory first on PATH so `python` and
 # `uvicorn` resolve to the versions installed inside the venv.

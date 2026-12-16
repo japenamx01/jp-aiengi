@@ -1,0 +1,462 @@
+{
+  "params": {
+    "top_k": 5,
+    "distance_threshold": 2.0,
+    "rrf_k": 60,
+    "runs": 5,
+    "reranker_model": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+  },
+  "ceiling_precision_at_k": 0.96,
+  "summary": {
+    "A": {
+      "search_mode": "vector",
+      "rerank": false,
+      "recall_top_k": null,
+      "precision_at_k": 0.96,
+      "budget_recall_at_k": 0.9333333333333333,
+      "median_latency_ms": 3.539660945534706
+    },
+    "B": {
+      "search_mode": "hybrid",
+      "rerank": false,
+      "recall_top_k": 50,
+      "precision_at_k": 0.92,
+      "budget_recall_at_k": 1.0,
+      "median_latency_ms": 5.378309055231512
+    },
+    "C": {
+      "search_mode": "vector",
+      "rerank": true,
+      "recall_top_k": 50,
+      "precision_at_k": 0.8,
+      "budget_recall_at_k": 0.8333333333333334,
+      "median_latency_ms": 2525.5991189042106
+    },
+    "D": {
+      "search_mode": "hybrid",
+      "rerank": true,
+      "recall_top_k": 50,
+      "precision_at_k": 0.8,
+      "budget_recall_at_k": 0.8333333333333334,
+      "median_latency_ms": 2535.3253020439297
+    },
+    "C20": {
+      "search_mode": "vector",
+      "rerank": true,
+      "recall_top_k": 20,
+      "precision_at_k": 0.88,
+      "budget_recall_at_k": 0.9333333333333333,
+      "median_latency_ms": 708.4660300752148
+    },
+    "D20": {
+      "search_mode": "hybrid",
+      "rerank": true,
+      "recall_top_k": 20,
+      "precision_at_k": 0.84,
+      "budget_recall_at_k": 0.8333333333333334,
+      "median_latency_ms": 1402.6369919301942
+    }
+  },
+  "per_query": {
+    "Q1": {
+      "A": {
+        "budgets": [
+          "BUD-2024-001",
+          "BUD-2024-003",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 4.550760961137712
+      },
+      "B": {
+        "budgets": [
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-003",
+          "BUD-2024-001",
+          "BUD-2024-001"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 5.378309055231512
+      },
+      "C": {
+        "budgets": [
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-006"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 2522.5643860176206
+      },
+      "D": {
+        "budgets": [
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-006"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 2522.4251380423084
+      },
+      "C20": {
+        "budgets": [
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-006"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 1400.0453120097518
+      },
+      "D20": {
+        "budgets": [
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-001",
+          "BUD-2024-006"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 1414.457138045691
+      }
+    },
+    "Q2": {
+      "A": {
+        "budgets": [
+          "BUD-2024-010",
+          "BUD-2024-009",
+          "BUD-2024-010",
+          "BUD-2024-010",
+          "BUD-2024-009"
+        ],
+        "precision": 1.0,
+        "budget_recall": 0.6666666666666666,
+        "low_confidence": false,
+        "latency_ms": 3.385073971003294
+      },
+      "B": {
+        "budgets": [
+          "BUD-2024-010",
+          "BUD-2024-012",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-010"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 5.699957953765988
+      },
+      "C": {
+        "budgets": [
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-012"
+        ],
+        "precision": 1.0,
+        "budget_recall": 0.6666666666666666,
+        "low_confidence": false,
+        "latency_ms": 2525.5991189042106
+      },
+      "D": {
+        "budgets": [
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-012"
+        ],
+        "precision": 1.0,
+        "budget_recall": 0.6666666666666666,
+        "low_confidence": false,
+        "latency_ms": 2535.3253020439297
+      },
+      "C20": {
+        "budgets": [
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-012"
+        ],
+        "precision": 1.0,
+        "budget_recall": 0.6666666666666666,
+        "low_confidence": false,
+        "latency_ms": 353.5154099809006
+      },
+      "D20": {
+        "budgets": [
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-009",
+          "BUD-2024-012"
+        ],
+        "precision": 1.0,
+        "budget_recall": 0.6666666666666666,
+        "low_confidence": false,
+        "latency_ms": 1393.192482064478
+      }
+    },
+    "Q3": {
+      "A": {
+        "budgets": [
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-006"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 3.9063419681042433
+      },
+      "B": {
+        "budgets": [
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-006"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 4.913265001960099
+      },
+      "C": {
+        "budgets": [
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-006"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 2543.315899092704
+      },
+      "D": {
+        "budgets": [
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-006"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 2574.626333080232
+      },
+      "C20": {
+        "budgets": [
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-006"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 1382.1759290294722
+      },
+      "D20": {
+        "budgets": [
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-003",
+          "BUD-2024-006"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 1401.3758060755208
+      }
+    },
+    "Q4": {
+      "A": {
+        "budgets": [
+          "BUD-2024-007",
+          "BUD-2024-014",
+          "BUD-2024-014",
+          "BUD-2024-014",
+          "BUD-2024-007"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 3.3509599743410945
+      },
+      "B": {
+        "budgets": [
+          "BUD-2024-007",
+          "BUD-2024-014",
+          "BUD-2024-007",
+          "BUD-2024-014",
+          "BUD-2024-007"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 5.094571970403194
+      },
+      "C": {
+        "budgets": [
+          "BUD-2024-007",
+          "BUD-2024-007",
+          "BUD-2024-007",
+          "BUD-2024-014",
+          "BUD-2024-016"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 2515.4146739514545
+      },
+      "D": {
+        "budgets": [
+          "BUD-2024-007",
+          "BUD-2024-007",
+          "BUD-2024-007",
+          "BUD-2024-014",
+          "BUD-2024-016"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 2532.6555189676583
+      },
+      "C20": {
+        "budgets": [
+          "BUD-2024-007",
+          "BUD-2024-007",
+          "BUD-2024-007",
+          "BUD-2024-014",
+          "BUD-2024-008"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 280.0177610479295
+      },
+      "D20": {
+        "budgets": [
+          "BUD-2024-007",
+          "BUD-2024-007",
+          "BUD-2024-007",
+          "BUD-2024-014",
+          "BUD-2024-016"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 1410.664917086251
+      }
+    },
+    "Q5": {
+      "A": {
+        "budgets": [
+          "BUD-2024-006",
+          "BUD-2024-006",
+          "BUD-2024-008",
+          "BUD-2024-006",
+          "BUD-2024-008"
+        ],
+        "precision": 1.0,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 3.539660945534706
+      },
+      "B": {
+        "budgets": [
+          "BUD-2024-008",
+          "BUD-2024-008",
+          "BUD-2024-008",
+          "BUD-2024-007",
+          "BUD-2024-006"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 6.025053095072508
+      },
+      "C": {
+        "budgets": [
+          "BUD-2024-016",
+          "BUD-2024-008",
+          "BUD-2024-003",
+          "BUD-2024-008",
+          "BUD-2024-016"
+        ],
+        "precision": 0.4,
+        "budget_recall": 0.5,
+        "low_confidence": false,
+        "latency_ms": 2875.316468067467
+      },
+      "D": {
+        "budgets": [
+          "BUD-2024-016",
+          "BUD-2024-008",
+          "BUD-2024-003",
+          "BUD-2024-008",
+          "BUD-2024-002"
+        ],
+        "precision": 0.4,
+        "budget_recall": 0.5,
+        "low_confidence": false,
+        "latency_ms": 2870.9960359847173
+      },
+      "C20": {
+        "budgets": [
+          "BUD-2024-008",
+          "BUD-2024-003",
+          "BUD-2024-008",
+          "BUD-2024-008",
+          "BUD-2024-006"
+        ],
+        "precision": 0.8,
+        "budget_recall": 1.0,
+        "low_confidence": false,
+        "latency_ms": 708.4660300752148
+      },
+      "D20": {
+        "budgets": [
+          "BUD-2024-016",
+          "BUD-2024-008",
+          "BUD-2024-003",
+          "BUD-2024-008",
+          "BUD-2024-008"
+        ],
+        "precision": 0.6,
+        "budget_recall": 0.5,
+        "low_confidence": false,
+        "latency_ms": 1402.6369919301942
+      }
+    }
+  }
+}
