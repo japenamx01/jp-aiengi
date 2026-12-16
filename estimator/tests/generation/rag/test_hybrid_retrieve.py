@@ -1,4 +1,4 @@
-"""Unit tests for the switchable retrieval entrypoint (Session 10, step 2).
+"""Unit tests for the switchable retrieval entrypoint (Session 10, steps 2-3).
 
 The store is faked (no Postgres): we assert the orchestration contract — which
 branches run, with which filters, how their rankings are fused, and the
@@ -197,3 +197,96 @@ def test_request_search_mode_is_optional_and_validated():
     assert RetrievalRequest(query_text="payments gateway project", search_mode="hybrid")
     with pytest.raises(ValidationError):
         RetrievalRequest(query_text="payments gateway project", search_mode="bm25")
+
+
+# --- Step 3: recall-then-rerank ---------------------------------------------
+
+
+class FakeReranker:
+    """Scores a chunk by a fixed table keyed on its content (higher = better)."""
+
+    def __init__(self, scores_by_content: dict[str, float] | None = None, fail=False):
+        self.scores_by_content = scores_by_content or {}
+        self.fail = fail
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def score(self, query, documents):
+        self.calls.append((query, documents))
+        if self.fail:
+            raise OSError("model download failed")
+        return [self.scores_by_content.get(doc, 0.0) for doc in documents]
+
+
+@pytest.fixture
+def reranker(monkeypatch):
+    def _install(fake):
+        monkeypatch.setattr(deps, "get_reranker", lambda: fake)
+        return fake
+
+    return _install
+
+
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+async def test_rerank_recalls_wide_then_keeps_the_cross_encoder_top_k(wire, reranker, mode):
+    rows = [_row(i, 0.1 + i / 100) for i in range(1, 21)]
+    store = FakeStore(rows, [])
+    wire(store)
+    # The cross-encoder loves the chunks recall ranked LAST.
+    fake = reranker(FakeReranker({"chunk 20": 9.0, "chunk 19": 8.0, "chunk 1": 1.0}))
+
+    result = await _hybrid(search_mode=mode, rerank=True, top_k=3, recall_top_k=20)
+
+    # Recall was widened to recall_top_k, not the final top_k.
+    assert store.vector_calls[0]["top_k"] == 20
+    assert len(fake.calls[0][1]) == 20
+    assert fake.calls[0][0] == "payments gateway with Stripe"
+    assert [c.id for c in result.chunks] == [20, 19, 1]
+    assert [c.rerank_score for c in result.chunks] == [9.0, 8.0, 1.0]
+
+
+async def test_no_rerank_keeps_recall_narrow_and_scores_empty(wire, reranker):
+    store = FakeStore([_row(i, 0.1 + i / 100) for i in range(1, 21)], [])
+    wire(store)
+    fake = reranker(FakeReranker())
+
+    result = await _hybrid(search_mode="vector", rerank=False, top_k=3)
+
+    assert store.vector_calls[0]["top_k"] == 3
+    assert fake.calls == []
+    assert all(c.rerank_score is None for c in result.chunks)
+
+
+async def test_rerank_ties_keep_recall_order(wire, reranker):
+    wire(FakeStore([_row(i, 0.1 + i / 100) for i in range(1, 6)], []))
+    reranker(FakeReranker())  # every score 0.0
+
+    result = await _hybrid(search_mode="vector", rerank=True, top_k=3)
+
+    assert [c.id for c in result.chunks] == [1, 2, 3]
+
+
+async def test_rerank_failure_falls_back_to_recall_order(wire, reranker):
+    wire(FakeStore([_row(i, 0.1 + i / 100) for i in range(1, 11)], []))
+    reranker(FakeReranker(fail=True))
+
+    result = await _hybrid(search_mode="vector", rerank=True, top_k=3)
+
+    assert [c.id for c in result.chunks] == [1, 2, 3]
+    assert all(c.rerank_score is None for c in result.chunks)
+
+
+async def test_soft_fail_skips_the_reranker(wire, reranker):
+    wire(FakeStore([], [_row(7, 0.9)]))
+    fake = reranker(FakeReranker())
+
+    result = await _hybrid(rerank=True)
+
+    assert result.low_confidence is True
+    assert fake.calls == []
+
+
+def test_request_rerank_is_optional():
+    from app.generation.rag.schemas import RetrievalRequest
+
+    assert RetrievalRequest(query_text="a long enough query").rerank is None
+    assert RetrievalRequest(query_text="a long enough query", rerank=True).rerank is True

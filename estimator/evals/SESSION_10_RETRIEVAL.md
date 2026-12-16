@@ -191,3 +191,82 @@ Dos notas para el paso 4:
   conexiones). Hay que medir en caliente y con la mediana.
 - El top-5 puede contener **varios chunks del mismo presupuesto**. Hay que decidir si
   precision@5 se calcula por chunk o por presupuesto distinto.
+
+## Paso 3 — Recuperar 50 y reordenar a top-k con el cross-encoder
+
+### Qué hace
+
+`retrieve(..., rerank=True)` convierte cualquiera de los dos modos en
+*recall-then-rerank*:
+
+1. **Recall amplio.** El modo (vector o híbrido) devuelve `RETRIEVAL_RECALL_TOP_K` (50)
+   candidatos en lugar de `top_k`. Sin rerank se sigue pidiendo exactamente `top_k`:
+   en ese caso el orden del modo *es* la respuesta.
+2. **Rerank.** El cross-encoder puntúa cada par `(consulta, chunk)` y se quedan los
+   `top_k` mejores. Cada chunk lleva su `rerank_score`.
+
+Así salen las cuatro configuraciones del paso 4 sin tocar código:
+
+| | sin rerank | con rerank |
+|---|---|---|
+| **vector** | A | C |
+| **hybrid** | B | D |
+
+### Cómo se activa
+
+| Dónde | Cómo |
+|---|---|
+| Configuración | `RERANKER_ENABLED=true` (por defecto `false`) |
+| Petición | `"rerank": true` en `POST /v1/retrieval/search` y en `/v1/estimate/stages/retrieve` |
+| Código o script | `retrieve(rerank=True, ...)` |
+
+### Decisiones
+
+- **Inferencia en un hilo (`asyncio.to_thread`).** El cross-encoder ocupa la CPU unos
+  2,5 s. En el bucle de eventos bloquearía todas las peticiones del servidor durante ese
+  tiempo.
+- **Un único reranker por proceso** (`get_reranker()` en `dependencies.py`, con
+  `lru_cache`). Construirlo no cuesta nada: el modelo se carga en el primer uso.
+- **Si el reranker falla, se mantiene el orden del recall** (recortado a `top_k`) y se
+  registra `rag_rerank_failed_using_recall_order`. El reranker mejora el orden, pero no
+  es imprescindible para dar una respuesta. Para que el fallo no pase desapercibido, los
+  chunks quedan con `rerank_score = None`, y el script de medición debe rechazar esas
+  ejecuciones.
+- **Con soft-fail no se llama al reranker.** Si no hay candidatos, no hay nada que
+  reordenar.
+- **El texto que ve el cross-encoder es `query_text`.** En el endpoint de búsqueda es la
+  consulta tal cual; en el estimador es el texto ya reformulado (`search_text`).
+- **Volumen `hf_cache`** en `docker-compose.yml`, montado en
+  `/home/appuser/.cache/huggingface`. Los pesos ocupan 471 MB y así sobreviven a un
+  `--force-recreate`. El Dockerfile crea esa carpeta con dueño `appuser`. Si no, el
+  volumen se crearía con dueño root y la descarga fallaría por permisos.
+- **Log `rag_rerank_done`** con `promoted_from_below_top_k`: cuántos de los `top_k`
+  finales no estaban en el `top_k` del recall. Es la medida directa de cuánto cambió
+  el orden el cross-encoder.
+
+### Primeras observaciones con datos reales
+
+Mismas dos consultas que en el paso 2, con `top_k=5` (los números son el sufijo del id
+de presupuesto):
+
+| Consulta | A vector | B hybrid | C vector+rerank | D hybrid+rerank |
+|---|---|---|---|---|
+| Telemedicina | 009×4, 012 | 009×4, 012 | 009×4, 012 | 009×4, 012 |
+| Banca PSD2 | 001×4, 003 | 001×4, 002 | 001×4, **016** | 001×4, **016** |
+
+Tres hallazgos que condicionan el paso 4:
+
+1. **C y D salen idénticos, y es por el tamaño del corpus.** Hay 60 chunks y el recall
+   es de 50. El cross-encoder ve casi todo el corpus en los dos modos, así que el modo de
+   recall apenas importa. En un corpus real (miles de chunks) el recall sí decide qué
+   candidatos llegan al reranker. Conviene decirlo en las conclusiones y, como
+   experimento extra, medir también con un recall más estrecho (por ejemplo 20).
+2. **Latencia.** En caliente, el rerank de 50 pares tarda unos **2,5 s** en CPU
+   (16 núcleos). Los chunks miden 483 caracteres de media y algunos llegan a 7.700; el
+   modelo los corta a 512 tokens. La búsqueda sin rerank tarda menos de 40 ms: el
+   cross-encoder multiplica la latencia por más de 50. La **primera** llamada suma
+   ~15 s de carga del modelo, así que la medición tiene que calentar antes de medir.
+3. **El 5.º puesto tiene puntuación negativa** (−3,4 en telemedicina y −7,9 en banca).
+   El cross-encoder considera ese chunk irrelevante, pero se devuelve porque `top_k`
+   obliga a rellenar 5 puestos. Un umbral sobre `rerank_score` lo evitaría, pero queda
+   fuera del alcance del ejercicio. Lo menciono en las conclusiones.

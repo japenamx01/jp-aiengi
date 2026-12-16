@@ -48,6 +48,7 @@ def generate_calls(monkeypatch):
             "RETRIEVAL_SEARCH_MODE": "vector",
             "RETRIEVAL_RECALL_TOP_K": 50,
             "RRF_K": 60,
+            "RERANKER_ENABLED": False,
             "MAX_CONTEXT_TOKENS": 100_000,
         },
     )()

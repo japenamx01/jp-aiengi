@@ -14,7 +14,13 @@ changes WHAT is retrieved, never the shape of the answer.
     lexical branch: top ``recall_top_k`` by ts_rank over ``content_tsv`` (OR query)
     fusion        : RRF over the two id rankings -> keep ``top_k``
 
-The cross-encoder reranking stage (step 3) plugs in after this ranking.
+Orthogonal to the mode, ``rerank=True`` turns either mode into recall-then-rerank
+(step 3): the mode recalls ``recall_top_k`` candidates instead of ``top_k``, a
+cross-encoder rescores every ``(query, chunk)`` pair, and only the best ``top_k``
+survive. That gives the four measured configurations:
+
+    A = vector / no rerank     B = hybrid / no rerank
+    C = vector / rerank        D = hybrid / rerank
 """
 
 from __future__ import annotations
@@ -28,7 +34,7 @@ import structlog
 from app.generation.rag.errors import RetrievalError
 from app.generation.rag.retrieval.fusion import DEFAULT_RRF_K, reciprocal_rank_fusion
 from app.generation.rag.retriever import row_to_chunk, search_chunks
-from app.generation.rag.schemas import RetrievalResult
+from app.generation.rag.schemas import RetrievalResult, RetrievedChunk
 
 log = structlog.get_logger()
 
@@ -44,6 +50,7 @@ async def retrieve(
     distance_threshold: float = 0.6,
     recall_top_k: int = 50,
     rrf_k: int = DEFAULT_RRF_K,
+    rerank: bool = False,
     sectors: list[str] | None = None,
     project_year_min: int | None = None,
     project_year_max: int | None = None,
@@ -62,17 +69,22 @@ async def retrieve(
     top_k, distance_threshold:
         Final size and the cosine-distance relevance floor (vector branch).
     recall_top_k:
-        Candidates EACH branch contributes before fusion (hybrid only). Fusion
-        can only promote what a branch returned, so this is wider than top_k.
+        Candidates EACH branch contributes before fusion (hybrid), and the size
+        of the candidate pool handed to the cross-encoder (rerank). Fusion and
+        reranking can only promote what recall returned, so it is wider than top_k.
     rrf_k:
         RRF smoothing constant.
+    rerank:
+        Rescore the recalled candidates with the cross-encoder and keep the best
+        ``top_k``. Each chunk then carries its ``rerank_score``.
     sectors, project_year_min, project_year_max, chunk_types:
         Structural filters, applied identically to both branches.
 
     Returns
     -------
     RetrievalResult
-        Best-first chunks (distance order in vector mode, RRF order in hybrid).
+        Best-first chunks (distance order in vector mode, RRF order in hybrid,
+        cross-encoder order when ``rerank``).
         ``low_confidence`` is True when no chunk crossed the semantic threshold.
 
     Raises
@@ -80,12 +92,91 @@ async def retrieve(
     RetrievalError
         If the store cannot be queried.
     """
-    filters = {
-        "sectors": sectors,
-        "project_year_min": project_year_min,
-        "project_year_max": project_year_max,
-        "chunk_types": chunk_types,
-    }
+    if search_mode not in ("vector", "hybrid"):
+        raise ValueError(f"Unknown search_mode: {search_mode!r}")
+
+    # Recall width: without reranking the mode's own ranking IS the answer, so
+    # recall exactly top_k. With reranking, recall wide and let the
+    # cross-encoder pick: it can only reorder what recall handed it.
+    result = await _recall(
+        query_embedding=query_embedding,
+        query_text=query_text,
+        search_mode=search_mode,
+        top_k=recall_top_k if rerank else top_k,
+        distance_threshold=distance_threshold,
+        recall_top_k=recall_top_k,
+        rrf_k=rrf_k,
+        filters={
+            "sectors": sectors,
+            "project_year_min": project_year_min,
+            "project_year_max": project_year_max,
+            "chunk_types": chunk_types,
+        },
+    )
+    if not rerank or not result.chunks:
+        return result
+    return result.model_copy(
+        update={"chunks": await _rerank(query_text, result.chunks, top_k=top_k)}
+    )
+
+
+async def _rerank(
+    query_text: str, chunks: list[RetrievedChunk], *, top_k: int
+) -> list[RetrievedChunk]:
+    """Rescore ``chunks`` with the cross-encoder and keep the best ``top_k``.
+
+    Inference is CPU-bound (and the first call loads the model), so it runs in a
+    worker thread: on the event loop it would freeze every other request for the
+    whole scoring pass.
+
+    If the model cannot load or score, the recall order is kept (cut to top_k):
+    reranking improves the ranking, it is not required to produce one. The
+    missing ``rerank_score`` on the returned chunks makes the fallback visible
+    to callers (the measurement script refuses such runs).
+    """
+    from app.dependencies import get_reranker
+
+    started = time.perf_counter()
+    try:
+        scores = await asyncio.to_thread(
+            get_reranker().score, query_text, [chunk.content for chunk in chunks]
+        )
+    except Exception as exc:  # noqa: BLE001 — model download/load/inference failure.
+        log.error(
+            "rag_rerank_failed_using_recall_order",
+            error_type=type(exc).__name__,
+            error=str(exc)[:200],
+        )
+        return chunks[:top_k]
+
+    # sorted() is stable: equal scores keep their recall order.
+    ranked = sorted(zip(chunks, scores), key=lambda pair: pair[1], reverse=True)
+    recall_top_ids = {chunk.id for chunk in chunks[:top_k]}
+    reranked = [chunk.model_copy(update={"rerank_score": score}) for chunk, score in ranked[:top_k]]
+    log.info(
+        "rag_rerank_done",
+        candidates=len(chunks),
+        results=len(reranked),
+        # How much the cross-encoder disagreed with recall: how many of the
+        # final top_k were NOT in recall's own top_k.
+        promoted_from_below_top_k=sum(1 for chunk in reranked if chunk.id not in recall_top_ids),
+        rerank_time_ms=int((time.perf_counter() - started) * 1000),
+    )
+    return reranked
+
+
+async def _recall(
+    *,
+    query_embedding: list[float],
+    query_text: str,
+    search_mode: SearchMode,
+    top_k: int,
+    distance_threshold: float,
+    recall_top_k: int,
+    rrf_k: int,
+    filters: dict,
+) -> RetrievalResult:
+    """Run the vector or hybrid ranking and return its best ``top_k`` chunks."""
     if search_mode == "vector":
         return await search_chunks(
             query_embedding,
@@ -93,9 +184,6 @@ async def retrieve(
             distance_threshold=distance_threshold,
             **filters,
         )
-    if search_mode != "hybrid":
-        raise ValueError(f"Unknown search_mode: {search_mode!r}")
-
     from app.dependencies import get_async_session_factory, get_chunk_store
 
     session_factory = get_async_session_factory()

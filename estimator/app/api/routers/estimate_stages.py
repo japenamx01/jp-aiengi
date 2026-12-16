@@ -105,6 +105,7 @@ async def retrieve(request: Request, payload: RetrievalRequest) -> RetrievalResu
                 search_mode=payload.search_mode or settings.RETRIEVAL_SEARCH_MODE,
                 recall_top_k=settings.RETRIEVAL_RECALL_TOP_K,
                 rrf_k=settings.RRF_K,
+                rerank=settings.RERANKER_ENABLED if payload.rerank is None else payload.rerank,
                 top_k=payload.top_k,
                 distance_threshold=payload.distance_threshold,
                 sectors=payload.sectors,

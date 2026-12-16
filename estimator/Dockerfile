@@ -45,7 +45,12 @@ COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
 COPY --chown=appuser:appgroup app/ /app/app/
 
 # The WORKDIR itself was created by root; hand it over (non-recursive, cheap).
-RUN chown appuser:appgroup /app
+# The Hugging Face cache dir is pre-created as appuser so the named volume that
+# compose mounts there (reranker weights) inherits appuser ownership instead of
+# root's — otherwise the first model download fails with a permission error.
+RUN chown appuser:appgroup /app && \
+    mkdir -p /home/appuser/.cache/huggingface && \
+    chown -R appuser:appgroup /home/appuser/.cache
 
 # Put the virtual environment's bin directory first on PATH so `python` and
 # `uvicorn` resolve to the versions installed inside the venv.

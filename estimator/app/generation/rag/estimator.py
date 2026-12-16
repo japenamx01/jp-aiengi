@@ -177,6 +177,7 @@ async def estimate_from_transcript(
             search_mode=settings.RETRIEVAL_SEARCH_MODE,
             recall_top_k=settings.RETRIEVAL_RECALL_TOP_K,
             rrf_k=settings.RRF_K,
+            rerank=settings.RERANKER_ENABLED,
             top_k=settings.RETRIEVAL_TOP_K,
             distance_threshold=settings.RETRIEVAL_DISTANCE_THRESHOLD,
             sectors=sectors,

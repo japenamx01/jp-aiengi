@@ -148,6 +148,13 @@ class Settings(BaseSettings):
     # RRF smoothing constant (Cormack et al. 2009 default).
     RRF_K: int = 60
 
+    # --- Session 10: cross-encoder reranking (step 3) ---
+    # When true, retrieval recalls RETRIEVAL_RECALL_TOP_K candidates and the
+    # cross-encoder keeps the best top_k. Off by default: it adds CPU latency
+    # and a ~470 MB model download on first use. Overridable per request
+    # (RetrievalRequest.rerank).
+    RERANKER_ENABLED: bool = False
+
     @model_validator(mode="after")
     def validate_at_least_one_api_key(self) -> "Settings":
         """LiteLLM may try either provider via fallback, so we require at least one key."""
