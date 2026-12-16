@@ -270,3 +270,136 @@ Tres hallazgos que condicionan el paso 4:
    El cross-encoder considera ese chunk irrelevante, pero se devuelve porque `top_k`
    obliga a rellenar 5 puestos. Un umbral sobre `rerank_score` lo evitaría, pero queda
    fuera del alcance del ejercicio. Lo menciono en las conclusiones.
+
+## Paso 4 — Golden set y medición de las configuraciones A/B/C/D
+
+### Golden set (`evals/retrieval_golden_set.json`)
+
+**Criterio escrito antes de ejecutar nada.** La relevancia es binaria y se juzga por
+**presupuesto**. Un presupuesto es relevante si al menos uno de sus componentes
+implementa una capacidad que la consulta pide explícitamente, y lo hace con la
+suficiente precisión para que un estimador lo citara como referencia histórica de esa
+capacidad. Compartir sector o una palabra genérica (*platform*, *dashboard*, *audit*) no
+basta. Anoté leyendo los componentes de los 17 presupuestos. Cada consulta incluye
+también los casos dudosos que dejé fuera y el porqué (`borderline_not_relevant`).
+
+| Id | Tipo | Qué pone a prueba | Relevantes |
+|---|---|---|---|
+| Q1 | Términos exactos (PSD2, Berlin Group, SCA) | La rama léxica debería brillar | 001 |
+| Q2 | Términos exactos (HL7 FHIR) con varios presupuestos | Diversidad: 3 presupuestos relevantes | 009, 010, 012 |
+| Q3 | Palabras clave del dominio (pagos) | Caso "fácil" de control | 003, 006 |
+| Q4 | Paráfrasis sin términos compartidos | La rama vectorial debería brillar | 007, 014 |
+| Q5 | Transcripción larga **en español**, estilo reunión | Consulta realista del producto | 006, 008 |
+
+### Métricas (`scripts/measure_retrieval.py`)
+
+- **precision@5 por chunk**: fracción de los 5 chunks cuyo presupuesto es relevante.
+  Se divide entre 5 aunque vuelvan menos: una respuesta corta no se premia. Techo medio
+  del golden set: 0,96, porque Q1 solo tiene 4 chunks relevantes en todo el corpus.
+- **budget recall@5**: fracción de los presupuestos relevantes que aparecen en el top-5.
+  Detecta lo que la precisión no ve: cuatro chunks del mismo presupuesto dan 0,8 de
+  precisión aunque falten los otros presupuestos relevantes.
+- **Latencia**: mediana de `retrieve()` en caliente. El embedding de la consulta se
+  calcula una sola vez por consulta, porque cuesta lo mismo en todas las
+  configuraciones y solo añadiría ruido de red. Antes de medir se ejecuta cada par
+  (consulta, config) una vez sin cronometrar, para cargar el modelo y abrir las
+  conexiones; después se mide 5 veces y se toma la mediana.
+- **El script aborta** si una configuración con rerank devuelve chunks sin
+  `rerank_score`, es decir, si el reranker falló y se usó el orden del recall: en ese
+  caso estaría midiendo A/B con el nombre de C/D.
+- Además de A/B/C/D hay **C20 y D20** (recall de 20), porque con 60 chunks un recall de
+  50 es casi el corpus entero.
+
+Reproducir (dentro del contenedor; el JSON se copia fuera porque el contenedor corre
+como `appuser` y no puede escribir en la carpeta montada):
+
+```bash
+docker compose exec -e PYTHONPATH=/app estimator \
+  python scripts/measure_retrieval.py --json /tmp/retrieval_results.json
+docker compose cp estimator:/tmp/retrieval_results.json evals/
+```
+
+### Resultado 1 — configuración de producción (umbral de distancia 0,6)
+
+`evals/retrieval_results.json`
+
+| Config | Modo | Rerank | precision@5 | budget recall@5 | Latencia mediana |
+|---|---|---|---|---|---|
+| **A** | vector | no | 0,80 | 0,93 | 3 ms |
+| **B** | hybrid | no | **0,84** | **1,00** | 5 ms |
+| **C** | vector | sí (recall 50) | 0,80 | 0,93 | 126 ms |
+| **D** | hybrid | sí (recall 50) | 0,80 | 0,83 | 1.554 ms |
+| C20 | vector | sí (recall 20) | 0,80 | 0,93 | 132 ms |
+| D20 | hybrid | sí (recall 20) | 0,84 | 0,83 | 1.406 ms |
+
+| Consulta | A | B | C | D |
+|---|---|---|---|---|
+| Q1 términos exactos | 0,4 | 0,6 | 0,4 | 0,8 |
+| Q2 HL7 FHIR, 3 relevantes | 1,0 | 1,0 | 1,0 | 1,0 |
+| Q3 pagos | 1,0 | 1,0 | 1,0 | 1,0 |
+| Q4 paráfrasis | 1,0 | 1,0 | 1,0 | 0,8 |
+| Q5 transcripción ES | 0,6 | 0,6 | 0,6 | 0,4 |
+
+Con el umbral 0,6, la rama vectorial devuelve **solo 3 chunks** en Q1 y Q5: el resto
+queda por encima de la distancia máxima. Eso tiene dos efectos:
+- A y C pierden precisión por respuesta corta.
+- En C, el reranker apenas tiene candidatos que reordenar (por eso tarda 126 ms y no
+  2,5 s).
+
+La híbrida no tiene ese límite en la rama léxica, así que rellena el top-5.
+
+### Resultado 2 — sin umbral (2,0), para aislar el efecto del reranker
+
+`evals/retrieval_results_no_threshold.json`
+
+| Config | Modo | Rerank | precision@5 | budget recall@5 | Latencia mediana |
+|---|---|---|---|---|---|
+| **A** | vector | no | **0,96** | 0,93 | 4 ms |
+| **B** | hybrid | no | 0,92 | **1,00** | 5 ms |
+| **C** | vector | sí (recall 50) | 0,80 | 0,83 | 2.526 ms |
+| **D** | hybrid | sí (recall 50) | 0,80 | 0,83 | 2.535 ms |
+| C20 | vector | sí (recall 20) | 0,88 | 0,93 | 708 ms |
+| D20 | hybrid | sí (recall 20) | 0,84 | 0,83 | 1.403 ms |
+
+| Consulta | A | B | C | D |
+|---|---|---|---|---|
+| Q1 | 0,8 (techo) | 0,8 | 0,8 | 0,8 |
+| Q2 | 1,0 | 1,0 | 1,0 | 1,0 |
+| Q3 | 1,0 | 1,0 | 1,0 | 1,0 |
+| Q4 | 1,0 | 1,0 | 0,8 | 0,8 |
+| Q5 | 1,0 | 0,8 | **0,4** | **0,4** |
+
+### Qué se ve
+
+1. **La híbrida gana en cobertura y en términos exactos.** Es la única configuración
+   con budget recall 1,00 en las dos tablas. En Q2 trae los tres presupuestos
+   relevantes (010, 012, 009), mientras que la vectorial sin rerank (A) nunca trae el 012
+   (de-identification). En Q1 con umbral sube de 0,4 a 0,6 porque rellena con chunks
+   del 001 que la vectorial descartaba. El precio es pequeño: +2 ms. Sin umbral pierde
+   un punto en Q5, la transcripción en español: la rama léxica usa stemming inglés y
+   empareja palabras sueltas.
+2. **El reranker empeora este corpus, y casi todo el daño viene de Q5.** Con la
+   transcripción larga, el cross-encoder pone primero a `016` (core banking). El
+   diagnóstico:
+   - **Con la transcripción completa (179 tokens) todas las puntuaciones quedan planas**
+     (entre −4,3 y −6,6). El modelo no distingue y gana el chunk más largo (016, de
+     7.700 caracteres), porque es el que más texto aporta al límite de 512 tokens.
+   - **Con la misma petición resumida en una frase, ordena bien:** 006 queda primero
+     (−1,4) y 016 al fondo (−6,7).
+   - **Conclusión:** el cross-encoder (entrenado en mMARCO con consultas cortas) necesita
+     consultas cortas. En el flujo real del estimador ya recibe el texto **reformulado**
+     (`search_text`), no la transcripción en bruto. Esta medición usa la consulta tal
+     cual, que es el peor caso.
+3. **El reranker también reduce la diversidad.** En Q2 convierte el "010, 012, 009, 009,
+   010" de B en "009 ×4, 012" (D): acierta el presupuesto más relevante, pero pierde el 010. Por
+   eso el budget recall baja de 1,00 a 0,83.
+4. **Con este corpus, C ≈ D.** Con recall 50 sobre 60 chunks, el reranker ve casi todo
+   en los dos modos. Con recall 20 el modo vuelve a importar (C20 0,88 frente a D20
+   0,84), y además la latencia baja a la mitad o menos.
+5. **Latencia.** Sin rerank, todo está por debajo de 6 ms. Con rerank sobre 50
+   candidatos son unos 2,5 s en CPU: entre 500 y 600 veces más. Con recall 20 baja a
+   0,7–1,4 s. Ningún escenario con rerank es apto para búsqueda interactiva en CPU, pero
+   en el flujo de estimación (donde el LLM tarda decenas de segundos) es asumible.
+6. **Advertencia sobre el tamaño de la muestra.** Son 5 consultas y 60 chunks: la
+   diferencia entre 0,80 y 0,84 es **un solo chunk**. Sirve para ver tendencias y
+   mecanismos (como el de Q5), no para afirmar que una configuración es "un 5 % mejor".
