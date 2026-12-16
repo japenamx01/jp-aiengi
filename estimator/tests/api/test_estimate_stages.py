@@ -53,7 +53,7 @@ def stub(monkeypatch):
         stages, "get_embedder",
         lambda: type("E", (), {"embed_one": staticmethod(lambda t: [0.0] * 1536)})(),
     )
-    monkeypatch.setattr(stages, "search_chunks", fake_search)
+    monkeypatch.setattr(stages, "retrieve_chunks", fake_search)
     yield
 
 
@@ -113,7 +113,7 @@ def test_retrieve_soft_fail_passthrough(client, monkeypatch):
     async def empty_search(query_embedding, **kwargs):
         return RetrievalResult(chunks=[], low_confidence=True, candidates_evaluated=9)
 
-    monkeypatch.setattr(stages, "search_chunks", empty_search)
+    monkeypatch.setattr(stages, "retrieve_chunks", empty_search)
     r = client.post(
         "/v1/estimate/stages/retrieve",
         json={"query_text": "a quantum blockchain for dog grooming"},
@@ -217,7 +217,7 @@ def test_existing_endpoints_still_work(client, monkeypatch):
         retrieval_router, "get_embedder",
         lambda: type("E", (), {"embed_one": staticmethod(lambda t: [0.0] * 1536)})(),
     )
-    monkeypatch.setattr(retrieval_router, "search_chunks", fake_search)
+    monkeypatch.setattr(retrieval_router, "retrieve", fake_search)
     monkeypatch.setattr(estimate_router, "estimate_from_transcript", fake_estimate)
 
     r1 = client.post(

@@ -108,3 +108,86 @@ scheduling and video consultations with HL7/FHIR integration and clinical record
 devuelve **0 chunks**: ningún fragmento contiene todas las palabras. Para que la rama
 léxica aporte algo hay que pasar a semántica **OR** y dejar que `ts_rank` premie a los
 chunks que coinciden en más términos (y en los más raros).
+
+---
+
+## Paso 2 — Rama léxica y fusión RRF
+
+### Piezas y dónde viven
+
+| Pieza | Archivo | Qué hace |
+|---|---|---|
+| Rama léxica | `app/generation/rag/store/repository.py` → `ChunkStore.search_lexical` | Busca en `content_tsv` con una consulta OR y ordena por `ts_rank` |
+| Filtros compartidos | `_structural_filters` (mismo archivo) | Las dos ramas filtran por sector, año y tipo de chunk de la misma forma |
+| Fusión | `app/generation/rag/retrieval/fusion.py` | RRF puro: `Σ 1/(k + rank)`, sin I/O |
+| Búsqueda híbrida | `app/generation/rag/retrieval/pipeline.py` → `retrieve()` | Ejecuta las dos ramas en paralelo y las fusiona; mismo contrato que `search_chunks` |
+
+### Decisiones
+
+**1. Consulta OR construida por Postgres (no en Python).** `websearch_to_tsquery` exige
+que el chunk contenga **todas** las palabras (AND), así que una descripción de
+proyecto no encuentra nada. Construimos un OR a partir de `to_tsvector(consulta)`:
+
+```sql
+(SELECT string_agg(quote_literal(lexeme), ' | ')
+   FROM unnest(tsvector_to_array(to_tsvector('english', :q))) AS lexeme)::tsquery
+-- "Telemedicine platform with HL7/FHIR integration and clinical records"
+--   → 'clinic' | 'hl7/fhir' | 'integr' | 'platform' | 'record' | 'telemedicin'
+```
+
+¿Por qué en SQL? Porque así la consulta pasa por **el mismo analizador y la misma
+configuración** que la columna. Postgres trata `HL7/FHIR` como **un solo lexema**
+(`'hl7/fhir'`): si partiéramos las palabras en Python buscaríamos `hl7 | fhir` y no
+encontraríamos esos chunks. Las *stopwords* desaparecen. Una consulta formada solo por
+*stopwords* da NULL y no encuentra nada, sin error.
+
+**2. Las dos ramas aplican los mismos filtros estructurales.** Si no, la fusión
+mezclaría candidatos de poblaciones distintas.
+
+**3. Paralelismo con una sesión por rama.** Una `AsyncSession` ejecuta una sola
+sentencia a la vez. Con una sesión compartida las ramas irían una detrás de otra. Con
+dos sesiones y `asyncio.gather`, la latencia de la híbrida es la de la rama más lenta,
+no la suma de las dos.
+
+**4. Cada chunk lleva su distancia coseno real.** La rama léxica también calcula
+la distancia (es barato, porque tenemos el vector de la consulta). Así no hace falta
+ningún valor de relleno para los chunks que solo encuentra la rama léxica.
+
+**5. El *soft-fail* sigue dependiendo del umbral semántico.** La consulta OR
+encuentra cualquier chunk que comparta una sola palabra común ("platform"), así que
+un acierto léxico por sí solo no demuestra relevancia. Si ningún chunk queda
+semánticamente cerca, la híbrida devuelve `low_confidence=true` igual que la
+vectorial, en lugar de generar la estimación sobre ruido de palabras clave.
+
+**6. `ts_rank` no es BM25.** No tiene IDF: una palabra rara ("Stripe") no pesa más
+que una común. Para RRF da igual, porque solo usa el **orden**. Aun así, explica por
+qué la rama léxica puede subir chunks que solo comparten palabras genéricas.
+
+### Cómo se elige el modo (reproducible)
+
+| Vía | Cómo |
+|---|---|
+| Configuración | `RETRIEVAL_SEARCH_MODE=vector\|hybrid` (por defecto `vector`, igual que en la S09) |
+| Petición | `"search_mode": "hybrid"` en `POST /v1/retrieval/search` y en `/v1/estimate/stages/retrieve` |
+| Código o script | `retrieve(search_mode="hybrid", ...)` (lo usará el script de medición del paso 4) |
+
+`RRF_K=60` y `RETRIEVAL_RECALL_TOP_K=50` (candidatos de cada rama antes de la fusión)
+también se configuran por entorno.
+
+### Primera observación con datos reales (todavía no es la medición)
+
+| Consulta | `vector` (top-5 por presupuesto) | `hybrid` |
+|---|---|---|
+| Telemedicina + HL7/FHIR | 009, 009, 009, 009, 012 | igual |
+| Banca + OAuth2/PSD2 | 001, 001, 001, 001, **003** | 001, 001, 001, 001, **016** |
+
+En la segunda consulta la híbrida **cambia un presupuesto relevante (003) por uno no
+relevante (016, core banking)**. La rama léxica premia las palabras compartidas
+("banking", "platform") sin saber cuál discrimina más. La tabla del paso 4 dirá si
+esto es la excepción o la norma.
+
+Dos notas para el paso 4:
+- La primera llamada tarda 72 ms y las siguientes menos de 10 (arranque de
+  conexiones). Hay que medir en caliente y con la mediana.
+- El top-5 puede contener **varios chunks del mismo presupuesto**. Hay que decidir si
+  precision@5 se calcula por chunk o por presupuesto distinto.

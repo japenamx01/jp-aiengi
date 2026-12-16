@@ -20,9 +20,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.rate_limiting import limiter
 from app.api.security import require_retrieval_key
+from app.config import get_settings
 from app.dependencies import get_embedder
 from app.generation.rag.errors import RetrievalError
-from app.generation.rag.retriever import search_chunks
+from app.generation.rag.retrieval.pipeline import retrieve
 from app.generation.rag.schemas import RetrievalRequest, RetrievalResult
 
 log = structlog.get_logger()
@@ -45,8 +46,14 @@ async def search(request: Request, payload: RetrievalRequest) -> RetrievalResult
 
     try:
         query_embedding = await asyncio.to_thread(embedder.embed_one, payload.query_text)
-        return await search_chunks(
-            query_embedding,
+        settings = get_settings()
+        return await retrieve(
+            query_embedding=query_embedding,
+            query_text=payload.query_text,
+            # Per-request override (reproducible A/B runs); else the configured default.
+            search_mode=payload.search_mode or settings.RETRIEVAL_SEARCH_MODE,
+            recall_top_k=settings.RETRIEVAL_RECALL_TOP_K,
+            rrf_k=settings.RRF_K,
             top_k=payload.top_k,
             distance_threshold=payload.distance_threshold,
             sectors=payload.sectors,

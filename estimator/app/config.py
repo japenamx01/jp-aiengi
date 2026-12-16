@@ -137,6 +137,17 @@ class Settings(BaseSettings):
     # exercise implementation.
     RERANKER_MODEL: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 
+    # --- Session 10: hybrid search (step 2) ---
+    # Default retrieval mode. "vector" = Session 9 behaviour (dense k-NN only);
+    # "hybrid" = dense + full-text branches fused with Reciprocal Rank Fusion.
+    # Overridable per request (RetrievalRequest.search_mode).
+    RETRIEVAL_SEARCH_MODE: Literal["vector", "hybrid"] = "vector"
+    # How many candidates EACH branch contributes before fusion. Wider than the
+    # final top_k on purpose: fusion can only promote what a branch returned.
+    RETRIEVAL_RECALL_TOP_K: int = 50
+    # RRF smoothing constant (Cormack et al. 2009 default).
+    RRF_K: int = 60
+
     @model_validator(mode="after")
     def validate_at_least_one_api_key(self) -> "Settings":
         """LiteLLM may try either provider via fallback, so we require at least one key."""
